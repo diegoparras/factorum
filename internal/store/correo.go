@@ -403,7 +403,7 @@ func (s *Store) CanjearTokenCuenta(ctx context.Context, hash, claveHash string, 
 		if err != nil {
 			return err
 		}
-		u, err = scanUsuario(tx.QueryRow(ctx, `UPDATE usuarios SET clave_hash=$2, debe_cambiar=false, actualizado=now() WHERE id=$1 AND activo
+		u, err = scanUsuario(tx.QueryRow(ctx, `UPDATE usuarios SET clave_hash=$2, debe_cambiar=false, clave_desde=now(), actualizado=now() WHERE id=$1 AND activo
 			RETURNING `+colsUsuario, uid, claveHash))
 		if errors.Is(err, ErrNoEncontrado) {
 			return ErrPaseInvalido

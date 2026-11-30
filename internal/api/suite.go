@@ -144,6 +144,18 @@ func (s *Server) entrarConPase(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/?aviso=pase", http.StatusSeeOther)
 		return
 	}
+	// Si este navegador ya tiene abierta la sesión de otra persona, el pase no la cambia en silencio:
+	// un link con el pase de otro haría que alguien siga trabajando, sin notarlo, en una cuenta ajena.
+	// El pase queda sin gastar: después de cerrar sesión sirve (mientras no venza).
+	if c, err := r.Cookie(CookieSesion); err == nil && c.Value != "" {
+		if actual, err := s.identificarSesion(r.Context(), c.Value); err == nil {
+			if de, err := s.App.Store.UsuarioDePase(r.Context(), auth.HashToken(token)); err == nil && de != 0 && de != actual.UsuarioID {
+				s.auditarComo(r, actual, "suite.pase_otra_cuenta", actual.Email, nil)
+				http.Redirect(w, r, "/?aviso=pase_otra_cuenta", http.StatusSeeOther)
+				return
+			}
+		}
+	}
 	nuevo := auth.NuevoToken()
 	u, p, err := s.App.Store.CanjearPase(r.Context(), auth.HashToken(token), store.Sesion{ID: auth.HashToken(nuevo),
 		Vence: s.ahora().Add(Inactividad), IP: ipDe(r), UserAgent: r.UserAgent()})

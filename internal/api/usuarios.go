@@ -245,6 +245,18 @@ func (s *Server) editarUsuario(w http.ResponseWriter, r *http.Request) {
 			detalle["rol"] = map[string]string{"antes": u.Rol.String(), "despues": rol.String()}
 		}
 	}
+	// desvincular_lockatus: soltar la identidad de Lockatus (la persona se dio de alta de nuevo allá).
+	var desvincular bool
+	if raw, ok := b["desvincular_lockatus"]; ok {
+		_ = json.Unmarshal(raw, &desvincular)
+	}
+	if desvincular && u.Lockatus {
+		if err := s.App.Store.DesvincularOIDC(r.Context(), u.ID); err != nil {
+			s.fallo(w, err)
+			return
+		}
+		s.auditar(r, "usuario.desvincular_lockatus", u.Email, nil)
+	}
 	_, conCUITs := b["cuits"]
 	var sinClientes bool
 	if raw, ok := b["sin_clientes"]; ok {

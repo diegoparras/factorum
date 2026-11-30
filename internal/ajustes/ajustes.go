@@ -316,7 +316,35 @@ func (s *Servicio) Cargar(ctx context.Context) error {
 	}
 	s.guardado = g
 	s.actual.Store(c)
+	s.atarSecretos(ctx)
 	return nil
+}
+
+// nombreSello es el nombre al que queda atado el secreto cifrado de un campo.
+func nombreSello(clave string) string { return "ajuste:" + clave }
+
+// atarSecretos vuelve a cifrar, atado a su campo, cada secreto guardado por una versión anterior
+// (que los cifraba sin atarlos). Si algo falla, queda como estaba: se sigue pudiendo leer.
+func (s *Servicio) atarSecretos(ctx context.Context) {
+	for clave, f := range s.guardado {
+		if len(f.Secreto) == 0 || almacen.Atado(f.Secreto) {
+			continue
+		}
+		claro, err := s.sello.Abrir(f.Secreto)
+		if err != nil {
+			continue
+		}
+		nuevo, err := s.sello.SellarPara(nombreSello(clave), claro)
+		if err != nil {
+			continue
+		}
+		if err := s.st.ResellarSecreto(ctx, clave, f.Secreto, nuevo); err != nil {
+			s.log.Warn("no se pudo volver a cifrar un secreto de la configuración", "clave", clave, "error", err)
+			continue
+		}
+		f.Secreto = nuevo
+		s.guardado[clave] = f
+	}
 }
 
 // Actual es la configuración vigente.
@@ -340,7 +368,7 @@ func (s *Servicio) valorGuardado(c Campo, f store.FilaConfig) (any, error) {
 		if len(f.Secreto) == 0 {
 			return "", nil
 		}
-		b, err := s.sello.Abrir(f.Secreto)
+		b, err := s.sello.AbrirPara(nombreSello(c.Clave), f.Secreto)
 		if err != nil {
 			return nil, fmt.Errorf("%s: no se pudo descifrar (¿cambió FACTORUM_MASTER_KEY?)", c.Clave)
 		}
@@ -569,7 +597,7 @@ func (s *Servicio) preparar(cambios map[string]json.RawMessage, quien string) (m
 					continue
 				}
 			}
-			if f.Secreto, err = s.sello.Sellar([]byte(sv)); err != nil {
+			if f.Secreto, err = s.sello.SellarPara(nombreSello(c.Clave), []byte(sv)); err != nil {
 				return nil, nil, nil, err
 			}
 		} else {

@@ -34,7 +34,14 @@ type Usuario struct {
 	Origen        string     `json:"origen"`
 	Creado        time.Time  `json:"creado"`
 	UltimoIngreso *time.Time `json:"ultimo_ingreso"`
+	// Lockatus: la cuenta ya quedó atada a una identidad de Lockatus (la primera que entró).
+	Lockatus bool `json:"lockatus_vinculado"`
+	// ClaveDesde: cuándo se puso la contraseña actual (una temporal vence a los VidaClaveTemporal).
+	ClaveDesde *time.Time `json:"-"`
 }
+
+// VidaClaveTemporal: cuánto sirve una contraseña temporal sin cambiar.
+const VidaClaveTemporal = 7 * 24 * time.Hour
 
 // UsuarioNuevo es lo que hace falta para dar de alta a una persona.
 type UsuarioNuevo struct {
@@ -84,7 +91,7 @@ func esUnico(err error) bool {
 	return errors.As(err, &pg) && pg.Code == "23505"
 }
 
-const colsUsuario = `id, email, nombre, rol, cuits, cuits IS NULL, coalesce(clave_hash,''), debe_cambiar, activo, origen, creado, ultimo_ingreso`
+const colsUsuario = `id, email, nombre, rol, cuits, cuits IS NULL, coalesce(clave_hash,''), debe_cambiar, activo, origen, creado, ultimo_ingreso, oidc_sub IS NOT NULL, clave_desde`
 
 const selUsuario = `SELECT ` + colsUsuario + ` FROM usuarios`
 
@@ -93,7 +100,7 @@ func scanUsuario(r pgx.Row) (*Usuario, error) {
 	var rol string
 	var cuits []string
 	var todos bool
-	if err := r.Scan(&u.ID, &u.Email, &u.Nombre, &rol, &cuits, &todos, &u.ClaveHash, &u.DebeCambiar, &u.Activo, &u.Origen, &u.Creado, &u.UltimoIngreso); err != nil {
+	if err := r.Scan(&u.ID, &u.Email, &u.Nombre, &rol, &cuits, &todos, &u.ClaveHash, &u.DebeCambiar, &u.Activo, &u.Origen, &u.Creado, &u.UltimoIngreso, &u.Lockatus, &u.ClaveDesde); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, ErrNoEncontrado
 		}
@@ -126,8 +133,8 @@ func (s *Store) CrearUsuario(ctx context.Context, n UsuarioNuevo) (*Usuario, err
 	if n.ClaveHash != "" {
 		hash = n.ClaveHash
 	}
-	u, err := scanUsuario(s.Pool.QueryRow(ctx, `INSERT INTO usuarios (email, nombre, rol, cuits, clave_hash, debe_cambiar, origen)
-		VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING `+colsUsuario,
+	u, err := scanUsuario(s.Pool.QueryRow(ctx, `INSERT INTO usuarios (email, nombre, rol, cuits, clave_hash, debe_cambiar, origen, clave_desde)
+		VALUES ($1,$2,$3,$4,$5,$6,$7, CASE WHEN $5::text IS NULL THEN NULL ELSE now() END) RETURNING `+colsUsuario,
 		strings.TrimSpace(n.Email), strings.TrimSpace(n.Nombre), n.Rol.String(), cuitsDB(n.CUITs), hash, n.DebeCambiar, n.Origen))
 	if esUnico(err) {
 		return nil, ErrEmailUsado
@@ -219,6 +226,7 @@ func (s *Store) ActualizarUsuario(ctx context.Context, id int64, c CambiosUsuari
 				nombre = coalesce($2, nombre), rol = coalesce($3, rol),
 				cuits = CASE WHEN $4 THEN $5::text[] ELSE cuits END,
 				activo = coalesce($6, activo), clave_hash = coalesce($7, clave_hash), debe_cambiar = coalesce($8, debe_cambiar),
+				clave_desde = CASE WHEN $7::text IS NULL THEN clave_desde ELSE now() END,
 				actualizado = now()
 			WHERE id=$1 RETURNING `+colsUsuario,
 			id, c.Nombre, rol, tocarCUITs, cuits, c.Activo, hash, c.DebeCambia))
@@ -241,6 +249,34 @@ func (s *Store) ActualizarUsuario(ctx context.Context, id int64, c CambiosUsuari
 
 // VidaMaximaSesionDias: una sesión no dura más que esto aunque se use todos los días.
 const VidaMaximaSesionDias = 30
+
+// VincularOIDC ata la cuenta a una identidad del proveedor (emisor y sub) la primera vez, y después
+// dice si la que entra es la misma. Si cambió el emisor configurado, se ata de nuevo (son otras
+// identidades). Devuelve false si la cuenta ya es de otra identidad de ese emisor.
+func (s *Store) VincularOIDC(ctx context.Context, id int64, emisor, sub string) (bool, error) {
+	ct, err := s.Pool.Exec(ctx, `UPDATE usuarios SET oidc_emisor=$2, oidc_sub=$3
+		WHERE id=$1 AND (oidc_sub IS NULL OR oidc_emisor IS DISTINCT FROM $2 OR oidc_sub=$3)`, id, emisor, sub)
+	return ct.RowsAffected() == 1, err
+}
+
+// DesvincularOIDC suelta la identidad de Lockatus de una cuenta: la próxima que entre con ese
+// email queda atada.
+func (s *Store) DesvincularOIDC(ctx context.Context, id int64) error {
+	_, err := s.Pool.Exec(ctx, `UPDATE usuarios SET oidc_emisor=NULL, oidc_sub=NULL WHERE id=$1`, id)
+	return err
+}
+
+// IngresoPrevioDesde dice si esa persona entró bien desde esa IP en los últimos 90 días (según la
+// auditoría).
+func (s *Store) IngresoPrevioDesde(ctx context.Context, email, ip string) (bool, error) {
+	if email == "" || ip == "" {
+		return false, nil
+	}
+	var ok bool
+	err := s.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM auditoria WHERE lower(actor) = lower($1) AND ip = $2
+		AND accion IN ('sesion.entrar', 'sesion.entrar_lockatus') AND creado > now() - interval '90 days')`, email, ip).Scan(&ok)
+	return ok, err
+}
 
 // MarcarIngreso anota la última entrada de una persona.
 func (s *Store) MarcarIngreso(ctx context.Context, id int64) error {
@@ -470,6 +506,16 @@ func (s *Store) TocarClave(ctx context.Context, id int64) error {
 
 // ---------- Pases de la suite ----------
 
+// UsuarioDePase dice de quién es un pase que todavía sirve, sin gastarlo (0 si no hay).
+func (s *Store) UsuarioDePase(ctx context.Context, hash string) (int64, error) {
+	var id int64
+	err := s.Pool.QueryRow(ctx, `SELECT usuario_id FROM pases_suite WHERE hash=$1 AND usado IS NULL AND vence > now()`, hash).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, nil
+	}
+	return id, err
+}
+
 // Pase de la suite (solo el hash del token).
 type Pase struct {
 	Hash      string
@@ -579,6 +625,13 @@ func (s *Store) Configuracion(ctx context.Context) (map[string]FilaConfig, error
 		res[f.Clave] = f
 	}
 	return res, rows.Err()
+}
+
+// ResellarSecreto cambia el cifrado de un secreto guardado (mismo valor, otro sello) sin tocar
+// quién ni cuándo lo cambió. No hace nada si mientras tanto el secreto cambió.
+func (s *Store) ResellarSecreto(ctx context.Context, clave string, viejo, nuevo []byte) error {
+	_, err := s.Pool.Exec(ctx, `UPDATE configuracion SET secreto=$3 WHERE clave=$1 AND secreto=$2`, clave, viejo, nuevo)
+	return err
 }
 
 // GuardarConfiguracion escribe (o borra, con Valor y Secreto vacíos) varios valores juntos.

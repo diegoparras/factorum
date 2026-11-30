@@ -114,6 +114,7 @@ type Config struct {
 	CorreoPermitidos []string // emails o @dominio; vacío = todo queda retenido
 	CorreoMaxMB      int      // tope por mail
 	CorreoContestar  bool     // contestarle al remitente cuando termina el lote
+	CorreoVerificar  bool     // retener el mail de un permitido si el servidor comprobó que el remitente es falso
 
 	IMAPHost             string
 	IMAPPuerto           int
@@ -259,6 +260,7 @@ func Leer() (*Config, error) {
 		CorreoPermitidos: lista("FACTORUM_CORREO_PERMITIDOS"),
 		CorreoMaxMB:      envInt("FACTORUM_CORREO_MAX_MB", 25),
 		CorreoContestar:  envBool("FACTORUM_CORREO_CONTESTAR", true),
+		CorreoVerificar:  envBool("FACTORUM_CORREO_VERIFICAR", true),
 
 		IMAPHost:             env("FACTORUM_IMAP_HOST", ""),
 		IMAPPuerto:           envInt("FACTORUM_IMAP_PUERTO", 993),

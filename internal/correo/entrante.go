@@ -153,6 +153,8 @@ type Partes struct {
 	Fecha       string
 	Referencias string
 	Adjuntos    []Adjunto
+	// Autenticacion: las cabeceras Authentication-Results del mail, de arriba hacia abajo.
+	Autenticacion []string
 }
 
 // DesdePartes arma el mensaje con las mismas reglas que Leer (solo adjuntos útiles).
@@ -181,6 +183,7 @@ func DesdePartes(p Partes, lim Limites) (*Mensaje, error) {
 	if p.Sobre != "" {
 		m.AgregarDestinatario(p.Sobre)
 	}
+	m.Autenticacion = Autenticacion(p.Autenticacion, m.De)
 	if f, err := mail.ParseDate(p.Fecha); err == nil {
 		m.Fecha = f
 	}
@@ -314,6 +317,8 @@ func Mailgun(r *http.Request, clave string, lim Limites, ahora time.Time) (*Mens
 				p.Referencias = c[1]
 			case "to", "cc":
 				p.Para = append(p.Para, c[1])
+			case "authentication-results":
+				p.Autenticacion = append(p.Autenticacion, c[1])
 			}
 		}
 	}
@@ -387,6 +392,8 @@ func Postmark(r *http.Request, lim Limites) (*Mensaje, error) {
 			p.MessageID = h.Value
 		case "references":
 			p.Referencias = h.Value
+		case "authentication-results":
+			p.Autenticacion = append(p.Autenticacion, h.Value)
 		}
 	}
 	if p.MessageID == "" && b.MessageID != "" {
@@ -438,6 +445,7 @@ func SendGrid(r *http.Request, lim Limites) (*Mensaje, error) {
 			p.MessageID = mm.Header.Get("Message-Id")
 			p.Fecha = mm.Header.Get("Date")
 			p.Referencias = mm.Header.Get("References")
+			p.Autenticacion = mm.Header["Authentication-Results"]
 		}
 	}
 	var info map[string]struct {

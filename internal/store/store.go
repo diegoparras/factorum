@@ -344,7 +344,12 @@ func (s *Store) MarcarNotificado(ctx context.Context, id int64) (bool, error) {
 // Lo que está en la papelera no cuenta: el mismo archivo se vuelve a procesar como nuevo.
 func (s *Store) CrearDocumento(ctx context.Context, tx pgx.Tx, lote int64, nombre, mime string, tamano int64, sha string) (id int64, repetido bool, err error) {
 	var previo *int64
-	_ = tx.QueryRow(ctx, `SELECT id FROM documentos WHERE sha256=$1 AND estado='listo' AND borrado_en IS NULL ORDER BY id LIMIT 1`, sha).Scan(&previo)
+	// Repetido es dentro del mismo cliente: que otro cliente tenga ese archivo no se le cuenta (ni se
+	// le deja saber) a quien carga este.
+	_ = tx.QueryRow(ctx, `SELECT d.id FROM documentos d JOIN lotes l ON l.id = d.lote_id
+		WHERE d.sha256=$1 AND d.estado='listo' AND d.borrado_en IS NULL
+		  AND l.cliente_cuit IS NOT DISTINCT FROM (SELECT cliente_cuit FROM lotes WHERE id=$2)
+		ORDER BY d.id LIMIT 1`, sha, lote).Scan(&previo)
 	estado := "pendiente"
 	if previo != nil {
 		estado = "repetido"

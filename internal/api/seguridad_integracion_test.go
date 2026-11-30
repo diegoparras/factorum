@@ -11,6 +11,10 @@ import (
 	"net/textproto"
 	"strings"
 	"testing"
+
+	"github.com/diegoparras/factorum/internal/app"
+	"github.com/diegoparras/factorum/internal/config"
+	"github.com/diegoparras/factorum/internal/correo"
 )
 
 // Un «PDF» que es una página con un script, subido diciendo que es text/html: se guarda y se sirve
@@ -125,5 +129,125 @@ func TestLaClaveGuardadaNoVaAOtroServidor(t *testing.T) {
 	}
 	if st, m := sup.pedir("PUT", "/api/configuracion", map[string]any{"cambios": map[string]any{"smtp.host": "smtp.otro.com", "smtp.clave": "otra-clave-de-smtp"}}); st != 200 {
 		t.Errorf("con la clave escrita de nuevo: %d %v", st, m)
+	}
+}
+
+// La cuenta queda atada a la identidad de Lockatus que entró primero: otra identidad con el mismo
+// email no entra hasta que un admin suelte el vínculo.
+func TestLockatusAtaLaCuentaALaIdentidad(t *testing.T) {
+	e := armarLockatus(t, nil)
+	sup := e.crearSuperadmin(t)
+	if fin, _ := e.entrarLK(t, e.nav(t), persona("ana@cliente.com", "role", "usuario")); fin != "/" {
+		t.Fatalf("primera entrada: %q", fin)
+	}
+	if fin, _ := e.entrarLK(t, e.nav(t), persona("ana@cliente.com", "role", "usuario")); fin != "/" {
+		t.Fatalf("la misma identidad vuelve a entrar: %q", fin)
+	}
+	otra := persona("ana@cliente.com", "role", "usuario", "sub", "otra-persona-con-ese-email")
+	if fin, _ := e.entrarLK(t, e.nav(t), otra); fin != "/?lockatus=otra_identidad" {
+		t.Fatalf("otra identidad con el mismo email: %q", fin)
+	}
+	var id int64
+	_ = e.app.Store.Pool.QueryRow(context.Background(), `SELECT id FROM usuarios WHERE email='ana@cliente.com'`).Scan(&id)
+	_, _, raw := sup.pedirCrudo("GET", "/api/usuarios", nil)
+	if !strings.Contains(string(raw), `"lockatus_vinculado":true`) {
+		t.Errorf("la lista dice quién está atado: %s", raw)
+	}
+	if st, m := sup.pedir("PATCH", fmt.Sprintf("/api/usuarios/%d", id), map[string]any{"desvincular_lockatus": true}); st != 200 {
+		t.Fatalf("soltar el vínculo: %d %v", st, m)
+	}
+	if fin, _ := e.entrarLK(t, e.nav(t), otra); fin != "/" {
+		t.Fatalf("con el vínculo suelto entra y queda atada: %q", fin)
+	}
+	if fin, _ := e.entrarLK(t, e.nav(t), persona("ana@cliente.com", "role", "usuario")); fin != "/?lockatus=otra_identidad" {
+		t.Fatalf("la anterior ya no entra: %q", fin)
+	}
+}
+
+// Una contraseña temporal que quedó sin usar vence.
+func TestLaClaveTemporalVence(t *testing.T) {
+	e := armar(t)
+	sup := e.crearSuperadmin(t)
+	_, m := sup.pedir("POST", "/api/usuarios", map[string]any{"email": "nuevo@ejemplo.com", "nombre": "Nuevo", "rol": "usuario"})
+	temp, _ := m["clave_temporal"].(string)
+	if temp == "" {
+		t.Fatalf("alta: %v", m)
+	}
+	if st, _ := e.navegador(t).pedir("POST", "/api/sesion", map[string]string{"email": "nuevo@ejemplo.com", "clave": temp}); st != 200 {
+		t.Fatalf("recién creada entra: %d", st)
+	}
+	_, _ = e.app.Store.Pool.Exec(context.Background(), `UPDATE usuarios SET clave_desde = now() - interval '8 days' WHERE email='nuevo@ejemplo.com'`)
+	if st, m := e.navegador(t).pedir("POST", "/api/sesion", map[string]string{"email": "nuevo@ejemplo.com", "clave": temp}); st != 403 || !strings.Contains(fmt.Sprint(m["error"]), "venció") {
+		t.Fatalf("temporal vieja: %d %v", st, m)
+	}
+}
+
+// Fallar a propósito con el email de otro, desde otra IP, no lo deja afuera en la IP desde la que
+// siempre entra.
+func TestElBloqueoPorEmailNoDejaAfueraAlDuenio(t *testing.T) {
+	e := armar(t)
+	e.crearSuperadmin(t)
+	casa := e.navegador(t)
+	casa.ip = "190.1.2.3"
+	if st, m := casa.pedir("POST", "/api/sesion", map[string]string{"email": "diego@ejemplo.com", "clave": "una clave muy larga"}); st != 200 {
+		t.Fatalf("entra desde su casa: %d %v", st, m)
+	}
+	malo := e.navegador(t)
+	malo.ip = "6.6.6.6"
+	for i := 0; i < 7; i++ {
+		_, _ = malo.pedir("POST", "/api/sesion", map[string]string{"email": "diego@ejemplo.com", "clave": "mala mala mala"})
+	}
+	// Desde una IP nueva, ese email sigue frenado (aunque acierte).
+	otro := e.navegador(t)
+	otro.ip = "7.7.7.7"
+	if st, _ := otro.pedir("POST", "/api/sesion", map[string]string{"email": "diego@ejemplo.com", "clave": "una clave muy larga"}); st != 429 {
+		t.Errorf("desde una IP desconocida el freno por email sigue: %d", st)
+	}
+	// Desde la de siempre, entra.
+	casa2 := e.navegador(t)
+	casa2.ip = "190.1.2.3"
+	if st, m := casa2.pedir("POST", "/api/sesion", map[string]string{"email": "diego@ejemplo.com", "clave": "una clave muy larga"}); st != 200 {
+		t.Errorf("el dueño entra desde su IP de siempre: %d %v", st, m)
+	}
+}
+
+// Un mail «de» un permitido que el servidor de correo marcó como falso queda retenido.
+func TestElMailConRemitenteFalsoQuedaRetenido(t *testing.T) {
+	e := armarCorreo(t, func(c *config.Config) { c.CorreoVerificar = true }) // lo que trae por defecto config.Leer
+	pdf := pdfDe(t, "01_FA_21.pdf")
+	raw := func(id, auth string) []byte {
+		var b bytes.Buffer
+		mw := multipart.NewWriter(&b)
+		h := textproto.MIMEHeader{}
+		h.Set("Content-Type", `application/pdf; name="f.pdf"`)
+		h.Set("Content-Disposition", `attachment; filename="f.pdf"`)
+		p, _ := mw.CreatePart(h)
+		_, _ = p.Write(pdf)
+		mw.Close()
+		cab := "From: juan@cliente.com\r\nTo: facturas@estudio.com.ar\r\nSubject: factura\r\nMessage-ID: <" + id + "@x>\r\n"
+		if auth != "" {
+			cab = "Authentication-Results: " + auth + "\r\n" + cab
+		}
+		return append([]byte(cab+"MIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary="+mw.Boundary()+"\r\n\r\n"), b.Bytes()...)
+	}
+	recibir := func(id, auth string) string {
+		m, err := correo.Leer(raw(id, auth), correo.Limites{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		r, err := e.app.RecibirCorreo(context.Background(), m, "imap")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r.Estado + " " + r.Motivo
+	}
+	if got := recibir("falso", "mx.google.com; spf=pass smtp.mailfrom=x@malo.com; dmarc=fail header.from=cliente.com"); !strings.HasPrefix(got, app.CorreoRetenido) || !strings.Contains(got, "no se pudo comprobar") {
+		t.Errorf("remitente falso: %q", got)
+	}
+	if got := recibir("bueno", "mx.google.com; dkim=pass header.d=cliente.com; dmarc=pass header.from=cliente.com"); strings.HasPrefix(got, app.CorreoRetenido) {
+		t.Errorf("remitente comprobado: %q", got)
+	}
+	if got := recibir("sin-dato", ""); strings.HasPrefix(got, app.CorreoRetenido) {
+		t.Errorf("sin cabecera entra como siempre: %q", got)
 	}
 }

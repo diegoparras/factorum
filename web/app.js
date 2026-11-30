@@ -84,6 +84,7 @@ const AVISOS_LOCKATUS = {
   token: 'Lockatus devolvió una respuesta que no se pudo verificar. Probá de nuevo; si sigue, avisale a un admin.',
   email: 'Lockatus no mandó un email verificado. Verificá tu email en Lockatus y probá de nuevo.',
   desactivado: 'Tu cuenta de Factorum está desactivada: pedile a un admin que la reactive.',
+  otra_identidad: 'Esa cuenta de Factorum ya está atada a otra identidad de Lockatus con el mismo email. Pedile a un admin que suelte el vínculo desde Usuarios.',
   sin_cuenta: 'Todavía no tenés cuenta en Factorum. Pedile a un admin que te la cree con tu email de Lockatus.',
   cancelado: 'No se completó el inicio de sesión en Lockatus.',
   caido: 'Lockatus no responde ahora. Probá en un rato.',
@@ -397,7 +398,11 @@ async function sinSesion(aviso, err) {
 async function arrancar() {
   // Al volver de otra app con un pase que no sirvió, el servidor manda acá con ?aviso=pase.
   const q = new URLSearchParams(location.search);
-  const aviso = q.get('aviso') === 'pase' ? 'El pase para entrar venció o ya se usó. Volvé a tocar el botón en la otra app.' : '';
+  const AVISOS_PASE = {
+    pase: 'El pase para entrar venció o ya se usó. Volvé a tocar el botón en la otra app.',
+    pase_otra_cuenta: 'Ese pase es de otra persona y acá ya hay una sesión abierta: no se cambió de cuenta. Si querías entrar como la otra persona, cerrá sesión y volvé a tocar el botón en la otra app.',
+  };
+  const aviso = AVISOS_PASE[q.get('aviso')] || '';
   // Al volver de Lockatus sin poder entrar, el servidor manda acá con ?lockatus=<motivo> (nunca un texto).
   const errLockatus = q.has('lockatus') ? AVISOS_LOCKATUS[q.get('lockatus')] || AVISOS_LOCKATUS.error : '';
   if (q.has('google')) AVISO_GOOGLE = { ok: q.get('google') === 'ok', detalle: q.get('detalle') || '' };
@@ -413,6 +418,7 @@ async function arrancar() {
     YO = await api('/api/sesion', { sinRedirigir: true });
   } catch { sinSesion(aviso, errLockatus); return; }
   iniciarApp();
+  if (aviso) toast(aviso, true); // con sesión abierta no hay pantalla de entrada donde mostrarlo
 }
 
 async function iniciarApp() {
@@ -2542,7 +2548,7 @@ const GRUPOS_CORREO = {
   proveedor: ['correo.proveedor', 'mailgun.signing_key', 'correo.token'],
   gmail: ['google.client_id', 'google.client_secret', 'gmail.etiqueta', 'gmail.procesado', 'gmail.intervalo'],
 };
-const COMUNES_CORREO = ['correo.permitidos', 'correo.max_mb', 'correo.contestar'];
+const COMUNES_CORREO = ['correo.permitidos', 'correo.verificar', 'correo.max_mb', 'correo.contestar'];
 const PROV_DE = { 'mailgun.signing_key': 'mailgun', 'correo.token': 'postmark sendgrid' };
 const COMO_CORREO = {
   imap: [
@@ -3589,6 +3595,7 @@ async function cargarUsuarios() {
           <td class="acciones-fila">${tocable ? `<div class="acc-apiladas"><button type="button" class="ghost mini" data-accion="editarUsuario" data-id="${u.id}">Editar</button>
             ${YO.correo_saliente && u.activo && conClave ? `<button type="button" class="ghost mini" data-accion="linkUsuario" data-id="${u.id}" title="${u.tiene_clave ? 'Mandarle por mail un link para elegir una contraseña nueva' : 'Mandarle la invitación otra vez'}">${u.tiene_clave ? 'Link por mail' : 'Reenviar invitación'}</button>` : ''}
             ${conClave ? `<button type="button" class="ghost mini" data-accion="restablecer" data-id="${u.id}" title="Restablecer la contraseña">Nueva contraseña</button>` : ''}
+            ${u.lockatus_vinculado && u.id !== yo.usuario_id ? `<button type="button" class="ghost mini" data-accion="desvincularLockatus" data-id="${u.id}" title="La cuenta está atada a la identidad de Lockatus que entró primero. Soltala si la persona se dio de alta de nuevo en Lockatus.">Soltar Lockatus</button>` : ''}
             ${u.id !== yo.usuario_id ? `<button type="button" class="ghost mini" data-accion="activarUsuario" data-id="${u.id}" data-activo="${u.activo ? '' : '1'}">${u.activo ? 'Desactivar' : 'Reactivar'}</button>` : ''}</div>` : '<span class="muted">Solo un superadmin</span>'}</td></tr>`;
       }).join('')}</tbody></table></div>`;
     tarjetas('#usuarios');
@@ -3669,6 +3676,16 @@ async function linkUsuario(id, btn) {
     const r = await api(`/api/usuarios/${id}/link`, { method: 'POST' });
     toast(r.tipo === 'invitacion' ? `Le mandamos la invitación otra vez a ${u.email}.` : `Le mandamos a ${u.email} un link para elegir una contraseña nueva (vence en 30 minutos).`);
   } catch (e) { toast(e, true); } finally { btn.disabled = false; }
+}
+
+async function desvincularLockatus(id) {
+  const u = USUARIOS.find((x) => String(x.id) === String(id));
+  if (!confirm(`¿Soltar el vínculo de ${u ? u.nombre || u.email : 'esta persona'} con Lockatus? La próxima persona que entre con ese email desde Lockatus queda atada a la cuenta.`)) return;
+  try {
+    await api(`/api/usuarios/${id}`, { method: 'PATCH', json: { desvincular_lockatus: true } });
+    toast('Listo: el vínculo con Lockatus quedó suelto.');
+    cargarUsuarios();
+  } catch (e) { toast(e, true); }
 }
 
 async function activarUsuario(id, activo) {
@@ -4215,6 +4232,7 @@ document.addEventListener('click', (ev) => {
     }
     case 'nuevoUsuario': formUsuario(null); break;
     case 'linkUsuario': linkUsuario(el.dataset.id, el); break;
+    case 'desvincularLockatus': desvincularLockatus(el.dataset.id); break;
     case 'aceptarRetenido': aceptarRetenido(el.dataset.id, !!el.dataset.permitir, el); break;
     case 'descartarRetenido': descartarRetenido(el.dataset.id); break;
     case 'conectarGoogle': conectarGoogle(el); break;

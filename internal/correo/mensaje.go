@@ -48,6 +48,9 @@ type Mensaje struct {
 	Adjuntos    []Adjunto
 	Descartados []string // nombres de adjuntos que no son facturas que se puedan leer
 	Tamano      int      // bytes del mail entero
+	// Autenticacion: si el servidor que recibió el mail comprobó que lo mandó el dominio del From
+	// (AutenticacionOK, AutenticacionFallida o AutenticacionSinDato).
+	Autenticacion string
 }
 
 // Limites al leer un mail.
@@ -117,6 +120,7 @@ func Leer(raw []byte, lim Limites) (*Mensaje, error) {
 		m.Fecha = d
 	}
 	m.Referencias = recortar(strings.TrimSpace(h.Get("References")), 2000)
+	m.Autenticacion = Autenticacion(h.Values("Authentication-Results"), m.De)
 	l := &lector{lim: lim, m: m}
 	l.recorrer(e, 0, 0, false)
 	return m, nil

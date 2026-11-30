@@ -530,3 +530,37 @@ func TestGmail(t *testing.T) {
 		t.Fatalf("refresh revocado: %v", err)
 	}
 }
+
+func TestAutenticacionDelRemitente(t *testing.T) {
+	casos := []struct {
+		cab  []string
+		de   string
+		want string
+	}{
+		{nil, "juan@cliente.com", correo.AutenticacionSinDato},
+		{[]string{"mx.google.com; dkim=pass header.i=@cliente.com header.s=s1; spf=pass (google.com: domain of juan@cliente.com designates 1.2.3.4) smtp.mailfrom=juan@cliente.com; dmarc=pass (p=NONE) header.from=cliente.com"}, "juan@cliente.com", correo.AutenticacionOK},
+		// Lo mandó otro servidor con el From de un permitido: SPF aprueba, pero para el dominio del atacante.
+		{[]string{"mx.google.com; spf=pass smtp.mailfrom=x@malo.com; dkim=pass header.d=malo.com; dmarc=fail header.from=cliente.com"}, "juan@cliente.com", correo.AutenticacionFallida},
+		{[]string{"mx.google.com; spf=softfail smtp.mailfrom=juan@cliente.com; dmarc=fail header.from=cliente.com"}, "juan@cliente.com", correo.AutenticacionFallida},
+		// Una cabecera que escribió el remitente, abajo de la del servidor, no cuenta.
+		{[]string{"mx.google.com; spf=fail smtp.mailfrom=cliente.com; dmarc=fail header.from=cliente.com", "mx.google.com; dmarc=pass header.from=cliente.com"}, "juan@cliente.com", correo.AutenticacionFallida},
+		// DKIM de un subdominio, sin DMARC.
+		{[]string{"mx.cloudflare.net; dkim=pass header.d=mail.proveedor.com.ar; spf=none"}, "ventas@proveedor.com.ar", correo.AutenticacionOK},
+		// Compartir el final del dominio (com.ar) no alcanza.
+		{[]string{"mx.cloudflare.net; dkim=pass header.d=com.ar"}, "ventas@proveedor.com.ar", correo.AutenticacionFallida},
+		{[]string{"mx.cloudflare.net; dkim=pass header.d=otroproveedor.com.ar"}, "ventas@proveedor.com.ar", correo.AutenticacionFallida},
+		{[]string{"servidor.interno; none"}, "juan@cliente.com", correo.AutenticacionSinDato},
+	}
+	for i, c := range casos {
+		if got := correo.Autenticacion(c.cab, c.de); got != c.want {
+			t.Errorf("caso %d: %q, quiero %q", i, got, c.want)
+		}
+	}
+	// En un mail crudo se toma la primera cabecera (la de arriba).
+	raw := "Authentication-Results: mx.google.com; dmarc=fail header.from=cliente.com\r\nAuthentication-Results: mx.google.com; dmarc=pass header.from=cliente.com\r\n" +
+		"From: juan@cliente.com\r\nTo: f@e.com\r\nSubject: x\r\n\r\nhola\r\n"
+	m, err := correo.Leer([]byte(raw), correo.Limites{})
+	if err != nil || m.Autenticacion != correo.AutenticacionFallida {
+		t.Fatalf("mail crudo: %+v %v", m, err)
+	}
+}

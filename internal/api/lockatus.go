@@ -258,6 +258,21 @@ func (s *Server) callbackOIDC(w http.ResponseWriter, r *http.Request) {
 		rechazar("la cuenta está desactivada", "desactivado", u.Email)
 		return
 	}
+	// La cuenta queda atada a la identidad de Lockatus que entró primero (el sub, que no cambia).
+	// Si después llega otra identidad con el mismo email (alguien lo cambió en Lockatus, o la
+	// dirección pasó a otra persona), no entra: un admin tiene que soltar el vínculo.
+	if per.Sub != "" {
+		mismo, err := s.App.Store.VincularOIDC(r.Context(), u.ID, cfg.OIDCEmisor, per.Sub)
+		if err != nil {
+			s.Log.Error("no se pudo anotar la identidad de Lockatus", "error", err)
+			volverAlLogin(w, r, "error")
+			return
+		}
+		if !mismo {
+			rechazar("la cuenta ya está atada a otra identidad de Lockatus con ese email", "otra_identidad", u.Email)
+			return
+		}
+	}
 	if err := s.abrirSesionCon(w, r, u, OrigenLockatus); err != nil {
 		s.Log.Error("no se pudo abrir la sesión de Lockatus", "error", err)
 		volverAlLogin(w, r, "error")

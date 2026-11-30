@@ -213,6 +213,13 @@ func servir() error {
 	if base.ClaveMaestra == nil {
 		return errors.New("falta FACTORUM_MASTER_KEY (openssl rand -hex 32): cifra los archivos y la configuración secreta. Guardala fuera del servidor")
 	}
+	// Las claves del entorno dan acceso a todos los clientes y no se revocan desde la pantalla: una
+	// corta se adivina probando. No frena el arranque (hay instalaciones andando), pero avisa.
+	for nombre, v := range map[string]string{"FACTORUM_API_KEY": base.APIKey, "FACTORUM_API_KEY_LECTURA": base.APIKeyLect} {
+		if v != "" && len(v) < 32 {
+			log.Warn("clave de API del entorno demasiado corta: generá una con «openssl rand -hex 32»", "variable", nombre, "largo", len(v))
+		}
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 

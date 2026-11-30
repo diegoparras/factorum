@@ -318,8 +318,10 @@ func (s *Server) fallo(w http.ResponseWriter, err error) {
 	case errors.Is(err, store.ErrNoEncontrado):
 		jsonErr(w, http.StatusNotFound, "No encontrado")
 	default:
+		// El detalle (un error de la base o del almacén) queda en el log del servidor, no en la
+		// respuesta: puede nombrar tablas, rutas o servidores internos.
 		s.Log.Error("error", "error", err)
-		jsonErr(w, http.StatusInternalServerError, err.Error())
+		jsonErr(w, http.StatusInternalServerError, "Hubo un error del servidor. Probá de nuevo; si sigue, el detalle está en el log de Factorum.")
 	}
 }
 

@@ -44,6 +44,10 @@ func camposCorreo(add func(Campo)) {
 	add(campo("correo.contestar", ce, "Contestar al remitente", Bool, "FACTORUM_CORREO_CONTESTAR",
 		"Cuando termina el lote, un mail en el mismo hilo con el resumen. Solo a permitidos, nunca a retenidos. Hace falta el correo saliente.", "", g, s))
 
+	g, s = booleano(func(c *config.Config) *bool { return &c.CorreoVerificar })
+	add(campo("correo.verificar", ce, "Comprobar el remitente", Bool, "FACTORUM_CORREO_VERIFICAR",
+		"Si el servidor que recibe el mail (Gmail, Cloudflare, tu proveedor) comprobó que no lo mandó el dominio del remitente (SPF, DKIM y DMARC), el mail queda en Correo retenido aunque el remitente esté permitido. Así nadie carga facturas haciéndose pasar por un permitido.", "", g, s))
+
 	// IMAP.
 	g, s = texto(func(c *config.Config) *string { return &c.IMAPHost })
 	add(campo("imap.host", ce, "Servidor IMAP", Texto, "FACTORUM_IMAP_HOST", "", "imap.gmail.com", g, s))

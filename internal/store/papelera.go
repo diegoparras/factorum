@@ -245,7 +245,9 @@ func conflictoHash(ctx context.Context, tx pgx.Tx, docs []int64) error {
 	var nombre string
 	var lote, id int64
 	err := tx.QueryRow(ctx, `SELECT o.id, o.nombre, o.lote_id FROM documentos d JOIN documentos o ON o.sha256 = d.sha256 AND o.id <> d.id
+			JOIN lotes ld ON ld.id = d.lote_id JOIN lotes lo ON lo.id = o.lote_id
 		WHERE d.id = ANY($1) AND d.estado NOT IN ('repetido','error') AND o.borrado_en IS NULL AND o.estado NOT IN ('repetido','error')
+		  AND lo.cliente_cuit IS NOT DISTINCT FROM ld.cliente_cuit
 		ORDER BY o.id LIMIT 1`, docs).Scan(&id, &nombre, &lote)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil

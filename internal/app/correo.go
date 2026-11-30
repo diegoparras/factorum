@@ -117,9 +117,17 @@ func (a *App) RecibirCorreo(ctx context.Context, m *correo.Mensaje, forma string
 		a.auditarCorreo(ctx, "correo.ignorado", m.De, det)
 		return &ResultadoCorreo{Estado: CorreoIgnorado, Motivo: motivo, Mensaje: id}, nil
 	}
-	if !correo.Permitido(cfg.CorreoPermitidos, m.De) {
+	permitido := correo.Permitido(cfg.CorreoPermitidos, m.De)
+	// El From lo escribe quien manda: si el servidor que recibió el mail comprobó que no salió del
+	// dominio del remitente, no alcanza con que la dirección esté permitida. Queda retenido y lo
+	// decide una persona.
+	falso := permitido && cfg.CorreoVerificar && m.Autenticacion == correo.AutenticacionFallida
+	if !permitido || falso {
 		motivo := "el remitente no está entre los permitidos"
-		if len(cfg.CorreoPermitidos) == 0 {
+		switch {
+		case falso:
+			motivo = "no se pudo comprobar que lo mandó ese remitente (SPF, DKIM y DMARC no dieron bien)"
+		case len(cfg.CorreoPermitidos) == 0:
 			motivo = "todavía no hay remitentes permitidos"
 		}
 		var sell []store.AdjuntoSellado

@@ -127,6 +127,9 @@ func (a *Almacen) Abrir(obj []byte) ([]byte, error) {
 		return nil, errors.New("objeto con formato desconocido")
 	}
 	flags, cuerpo := obj[4], obj[5:]
+	if flags&flagAtado != 0 {
+		return nil, errors.New("el objeto está atado a un nombre: se abre con AbrirPara")
+	}
 	if flags&flagCifrado != 0 {
 		if a.aead == nil {
 			return nil, errors.New("el objeto está cifrado y no hay FACTORUM_MASTER_KEY")
@@ -142,6 +145,56 @@ func (a *Almacen) Abrir(obj []byte) ([]byte, error) {
 		}
 	}
 	return a.dec.DecodeAll(cuerpo, nil)
+}
+
+// flagAtado: el objeto se cifró atado a un nombre (SellarPara) y solo abre con ese mismo nombre.
+const flagAtado = 2
+
+// SellarPara es Sellar, pero el resultado queda atado a un nombre (por ejemplo "ajuste:smtp.clave"):
+// solo AbrirPara con ese nombre lo abre. Sin esto, quien pudiera escribir en la base podría copiar
+// un secreto cifrado al lugar de otro y la aplicación lo usaría como si fuera ese otro.
+func (a *Almacen) SellarPara(nombre string, datos []byte) ([]byte, error) {
+	if a.aead == nil {
+		return a.Sellar(datos)
+	}
+	comp := a.enc.EncodeAll(datos, make([]byte, 0, len(datos)/2))
+	var out bytes.Buffer
+	out.WriteString(magia)
+	flags := byte(flagCifrado | flagAtado)
+	out.WriteByte(flags)
+	nonce := make([]byte, a.aead.NonceSize())
+	if _, err := rand.Read(nonce); err != nil {
+		return nil, err
+	}
+	out.Write(nonce)
+	out.Write(a.aead.Seal(nil, nonce, comp, []byte(magia+string(flags)+nombre)))
+	return out.Bytes(), nil
+}
+
+// AbrirPara abre lo sellado con SellarPara para ese nombre. Lo sellado antes de que existiera
+// (con Sellar, sin nombre) también abre: Atado dice cuál es cuál, para volver a sellarlo.
+func (a *Almacen) AbrirPara(nombre string, obj []byte) ([]byte, error) {
+	if !Atado(obj) {
+		return a.Abrir(obj)
+	}
+	if a.aead == nil {
+		return nil, errors.New("el objeto está cifrado y no hay FACTORUM_MASTER_KEY")
+	}
+	cuerpo := obj[5:]
+	n := a.aead.NonceSize()
+	if len(cuerpo) < n {
+		return nil, errors.New("objeto cifrado truncado")
+	}
+	claro, err := a.aead.Open(nil, cuerpo[:n], cuerpo[n:], []byte(magia+string(obj[4])+nombre))
+	if err != nil {
+		return nil, errors.New("no se pudo descifrar (¿cambió la master key, o el dato es de otro lugar?)")
+	}
+	return a.dec.DecodeAll(claro, nil)
+}
+
+// Atado dice si el objeto se selló con SellarPara.
+func Atado(obj []byte) bool {
+	return len(obj) >= 5 && string(obj[:4]) == magia && obj[4]&flagAtado != 0
 }
 
 // Guardar sella y sube. La clave suele ser "originales/<sha256>" o "resultados/<sha256>.json".

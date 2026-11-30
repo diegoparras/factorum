@@ -686,6 +686,23 @@ func TestSuitePase(t *testing.T) {
 	if u, _ := e.app.Store.UsuarioPorEmail(context.Background(), "nueva@ejemplo.com"); u.TieneClave {
 		t.Error("la cuenta creada por la suite quedó con contraseña")
 	}
+	// Con la sesión de una persona abierta, el pase de otra no cambia la cuenta (ni se gasta).
+	_, mo := pedirPase(suite, map[string]any{"app": "arcanum", "email": "otra-persona@ejemplo.com", "rol": "operador"})
+	reqO, _ := http.NewRequest("GET", mo["url"].(string), nil)
+	resO, err := n.c.Do(reqO)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resO.Body.Close()
+	if loc := resO.Header.Get("Location"); loc != "/?aviso=pase_otra_cuenta" {
+		t.Errorf("el pase de otra persona sobre una sesión abierta: %q", loc)
+	}
+	if _, mi := n.pedir("GET", "/api/sesion", nil); fmt.Sprint(mi["identidad"].(map[string]any)["email"]) != "nueva@ejemplo.com" {
+		t.Errorf("la sesión cambió de persona: %v", mi)
+	}
+	if _, loc := entrar(mo["url"].(string)); loc != "/" {
+		t.Errorf("sin sesión abierta, ese pase sigue sirviendo: %q", loc)
+	}
 	// Reusado.
 	if n2, loc := entrar(url); loc != "/?aviso=pase" {
 		t.Errorf("pase reusado: %q", loc)

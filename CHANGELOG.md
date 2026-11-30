@@ -2,6 +2,21 @@
 
 Cada versión publicada tiene su sección. La imagen Docker toma la versión de la primera.
 
+## [0.11.4] - 2026-11-30
+
+### Seguridad
+
+Lo que había quedado pendiente de la revisión de la 0.11.3.
+
+- **Correo: comprobar el remitente.** La dirección del remitente la escribe quien manda, así que cualquiera podía mandar un mail «de» un permitido. Ahora, si el servidor que recibe el mail (Gmail, Cloudflare, tu proveedor) comprobó que no salió del dominio de ese remitente (SPF, DKIM y DMARC), el mail queda en **Correo retenido** con ese motivo aunque el remitente esté permitido, y lo decide una persona. Está prendido por defecto; se apaga en Configuración, Correo entrante, «Comprobar el remitente» (o `FACTORUM_CORREO_VERIFICAR=false`). Si el servidor no anota nada, el mail entra como antes. Puede pasar que un proveedor con el correo mal configurado empiece a caer en retenidos: se aceptan desde ahí.
+- **Lockatus: la cuenta queda atada a la persona.** La primera vez que alguien entra con Lockatus, su cuenta de Factorum queda atada a esa identidad. Si después otra persona llega con el mismo email (lo cambió en Lockatus, o la dirección pasó a otro), no entra. En Usuarios, **Soltar Lockatus** deshace el vínculo cuando hace falta (por ejemplo, si a la persona la dieron de alta de nuevo).
+- **Contraseña temporal**: vence a los 7 días si no se usó. Se pide otra o se usa «Olvidé mi contraseña».
+- **Bloqueo por intentos fallidos**: fallar a propósito con el email de otra persona ya no la deja afuera. Desde un lugar por el que esa persona ya entró bien, solo cuentan los intentos fallidos de ese lugar.
+- **Claves guardadas**: cada clave de la Configuración queda cifrada atada a su campo, así que no se puede copiar al lugar de otra desde la base. Las guardadas se pasan solas al arrancar. Ojo: si volvés a una versión anterior a esta, vas a tener que cargarlas de nuevo.
+- **Archivos repetidos**: «repetido» es dentro del mismo cliente. Que otro cliente ya tenga ese archivo no impide cargarlo ni se le informa a quien lo sube.
+- **Pase de la suite**: si en el navegador ya hay abierta la sesión de otra persona, el pase no cambia de cuenta en silencio: avisa, y sirve después de cerrar sesión.
+- Los errores internos ya no muestran el detalle técnico en la pantalla (queda en el log del servidor), y al arrancar se avisa en el log si `FACTORUM_API_KEY` o `FACTORUM_API_KEY_LECTURA` tienen menos de 32 caracteres.
+
 ## [0.11.3] - 2026-11-30
 
 ### Seguridad

@@ -183,7 +183,16 @@ func (s *Server) entrar(w http.ResponseWriter, r *http.Request) {
 		jsonErr(w, http.StatusForbidden, msgSoloLockatus)
 		return
 	}
-	claves := []string{"ip:" + ipDe(r), "email:" + email}
+	// El freno por email es para quien prueba contraseñas desde muchas IPs. Pero cualquiera podría
+	// usarlo para dejar afuera al dueño fallando a propósito con su email: desde una IP por la que
+	// esa persona ya entró bien, cuentan solo los fallos de esa IP.
+	ip := ipDe(r)
+	claves := []string{"ip:" + ip, "email:" + email}
+	if conocida, err := s.App.Store.IngresoPrevioDesde(r.Context(), email, ip); err != nil {
+		s.Log.Warn("no se pudo mirar si la IP es conocida", "error", err)
+	} else if conocida {
+		claves[1] = "email:" + email + "|" + ip
+	}
 	if d := s.limite.Espera(claves...); d > 0 {
 		jsonErr(w, http.StatusTooManyRequests, esperaTexto(d))
 		return
@@ -210,6 +219,12 @@ func (s *Server) entrar(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.limite.Exito(claves...)
+	// Una contraseña temporal sirve unos días: si quedó sin usar, hay que pedir otra.
+	if u.DebeCambiar && u.ClaveDesde != nil && s.ahora().Sub(*u.ClaveDesde) > store.VidaClaveTemporal {
+		s.auditarComo(r, &auth.Identidad{Email: email}, "sesion.fallida", email, map[string]any{"motivo": "la contraseña temporal venció"})
+		jsonErr(w, http.StatusForbidden, "La contraseña temporal venció: pedile una nueva a un admin o usá «Olvidé mi contraseña»")
+		return
+	}
 	if err := s.abrirSesion(w, r, u); err != nil {
 		s.fallo(w, err)
 		return

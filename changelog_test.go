@@ -10,9 +10,9 @@ func TestNovedades(t *testing.T) {
 	if len(n) < 4 {
 		t.Fatalf("esperaba al menos cuatro versiones, hay %d", len(n))
 	}
-	if n[0].Version != "0.11.2" || n[0].Fecha != "2026-11-28" || !strings.Contains(n[0].Cuerpo, "Contraseñas de aplicación") ||
+	if n[0].Version != "0.11.2" || n[0].Fecha != "2026-11-30" || !strings.Contains(n[0].Cuerpo, "Contraseñas de aplicación") ||
 		strings.Contains(n[0].Cuerpo, "## [0.11.1]") {
-		t.Fatalf("la primera tiene que ser la 0.11.2 del 28/11: %+v", n[0])
+		t.Fatalf("la primera tiene que ser la 0.11.2 del 30/11: %+v", n[0])
 	}
 	if n[1].Version != "0.11.1" || !strings.Contains(n[1].Cuerpo, "### Arreglos") || strings.Contains(n[1].Cuerpo, "## [0.11.0]") {
 		t.Fatalf("la segunda tiene que ser la 0.11.1: %+v", n[1])

@@ -2,7 +2,7 @@
 
 Cada versión publicada tiene su sección. La imagen Docker toma la versión de la primera.
 
-## [0.11.2] - 2026-11-28
+## [0.11.2] - 2026-11-30
 
 ### Arreglos
 

@@ -57,7 +57,7 @@ func ClaveAplicacion(s string) string {
 		return s
 	}
 	return strings.Map(func(r rune) rune {
-		if r == ' ' || r == ' ' || r == '\t' || r == '\n' || r == '\r' {
+		if r == ' ' || r == '\u00a0' || r == '\t' || r == '\n' || r == '\r' {
 			return -1
 		}
 		return r

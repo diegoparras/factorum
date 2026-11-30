@@ -167,7 +167,7 @@ func TestLoBorradoNoSeVeEnNingunLado(t *testing.T) {
 		"bbb": {cbteDe("30708888881", 3, false)},
 	}, "aaa", "bbb")
 	y := cargar(t, st, cliY, "", "", map[string][]modelo.ResultadoCbte{"ccc": {cbteDe("30708888881", 9, false)}}, "ccc")
-	if _, err := st.GuardarRubroCUIT(ctx, "30708888881", "combustible", "diego"); err != nil {
+	if _, err := st.GuardarRubroCUIT(ctx, "30708888881", "combustible", "diego", cliX); err != nil {
 		t.Fatal(err)
 	}
 
@@ -219,8 +219,9 @@ func TestLoBorradoNoSeVeEnNingunLado(t *testing.T) {
 		t.Fatalf("actualizar lo borrado: %v", err)
 	}
 	// El rubro del emisor no les cambia a los de la papelera.
-	if n, _ := st.GuardarRubroCUIT(ctx, "30708888881", "servicios", "diego"); n != 2 {
-		t.Fatalf("el rubro pasó a %d comprobantes (los vivos son 2)", n)
+	// Ni a los de otro cliente: de ese emisor quedan dos vivos, uno de X y uno de Y.
+	if n, _ := st.GuardarRubroCUIT(ctx, "30708888881", "servicios", "diego", cliX); n != 1 {
+		t.Fatalf("el rubro pasó a %d comprobantes (el vivo de X es 1)", n)
 	}
 	if rs, _ := st.Rubros(ctx, []string{cliX}); len(rs) != 1 {
 		t.Fatalf("rubros de X: %v", rs)

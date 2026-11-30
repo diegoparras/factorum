@@ -3,6 +3,7 @@ package mudanza_test
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -53,11 +54,11 @@ func armar(t *testing.T, n int) *entorno {
 	e := &entorno{st: st, disco: disco, s3: s3, falso: falso, alm: alm, datos: map[string][]byte{}, audit: &atomic.Value{}}
 	// Lo de antes de R2: originales y resultados en el disco, sellados como siempre.
 	for i := range n {
-		clave := fmt.Sprintf("originales/%064x", i*7919+1)
+		d := bytes.Repeat([]byte(fmt.Sprintf("factura %d ", i)), 50+i%40)
+		clave := fmt.Sprintf("originales/%x", sha256.Sum256(d)) // un original se guarda bajo su hash
 		if i%4 == 3 {
 			clave = fmt.Sprintf("resultados/%064x.json", i)
 		}
-		d := bytes.Repeat([]byte(fmt.Sprintf("factura %d ", i)), 50+i%40)
 		if _, err := alm.Guardar(ctx, clave, d); err != nil {
 			t.Fatal(err)
 		}

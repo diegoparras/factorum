@@ -51,10 +51,28 @@ func Permitido(lista []string, email string) bool {
 
 // CUITDeDestinatarios busca una dirección con la forma algo+CUIT@dominio con un CUIT válido (con
 // dígito verificador) y devuelve el CUIT. El primero que aparece gana (el sobre viene primero).
-func CUITDeDestinatarios(dirs []string) string {
+//
+// Solo valen las direcciones de la casilla: las de los dominios que se pasan (el de la cuenta de
+// IMAP o de Gmail) o, si no se conoce ninguno, las del dominio del primer destinatario (el del
+// sobre). Así un Cc a algo+CUIT@otro-dominio, que escribe quien manda, no elige el cliente.
+func CUITDeDestinatarios(dirs []string, dominios ...string) string {
+	propios := map[string]bool{}
+	for _, d := range dominios {
+		if d = strings.ToLower(strings.TrimSpace(d)); d != "" {
+			propios[d] = true
+		}
+	}
+	if len(propios) == 0 {
+		for _, d := range dirs {
+			if dom := dominio(strings.TrimSpace(d)); dom != "" {
+				propios[dom] = true
+				break
+			}
+		}
+	}
 	for _, d := range dirs {
-		loc, _, ok := strings.Cut(strings.ToLower(d), "@")
-		if !ok {
+		loc, dom, ok := strings.Cut(strings.ToLower(strings.TrimSpace(d)), "@")
+		if !ok || !propios[dom] {
 			continue
 		}
 		_, etiqueta, ok := strings.Cut(loc, "+")

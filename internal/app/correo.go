@@ -59,7 +59,14 @@ func (a *App) CorreoOmitido(ctx context.Context, forma string, s correo.Sobre, m
 // ClienteDeCorreo decide para qué cliente es un mail: el +CUIT de la dirección; si no, el mapeo
 // remitente → CUIT de Clientes y canales; si no, ninguno.
 func (a *App) ClienteDeCorreo(m *correo.Mensaje) string {
-	if c := correo.CUITDeDestinatarios(m.Para); c != "" {
+	cfg := a.Config()
+	var propios []string
+	for _, cuenta := range []string{cfg.IMAPUsuario, cfg.GoogleCuenta} {
+		if _, dom, ok := strings.Cut(cuenta, "@"); ok {
+			propios = append(propios, dom)
+		}
+	}
+	if c := correo.CUITDeDestinatarios(m.Para, propios...); c != "" {
 		return c
 	}
 	c := arca.SoloDigitos(correo.ClienteDeRemitente(a.Config().CanalClienteCUIT, m.De))

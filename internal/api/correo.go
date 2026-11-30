@@ -284,7 +284,10 @@ func (s *Server) aceptarRetenido(w http.ResponseWriter, r *http.Request) {
 	}
 	res := map[string]any{"lote": l}
 	det := map[string]any{"mensaje": m.ID, "lote": l.ID}
-	if b.Permitir {
+	if b.Permitir && id.CUITs != nil {
+		// La lista de permitidos es de toda la instalación: no la cambia quien ve solo algunos clientes.
+		res["aviso"] = "Se procesó. Sumar el remitente a los permitidos lo hace quien tiene acceso a todos los clientes."
+	} else if b.Permitir {
 		if err := s.permitirRemitente(r.Context(), m.Remitente, id.Quien()); err != nil {
 			res["aviso"] = "Se procesó, pero no se pudo sumar el remitente a los permitidos: " + err.Error()
 		} else {

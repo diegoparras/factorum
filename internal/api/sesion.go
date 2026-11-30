@@ -273,7 +273,7 @@ func (s *Server) salirSesion(w http.ResponseWriter, r *http.Request) {
 		s.fallo(w, err)
 		return
 	}
-	s.borrarCookie(w)
+	s.borrarCookie(w, r)
 	s.auditar(r, "sesion.salir", id.Email, nil)
 	jsonOK(w, http.StatusOK, map[string]any{})
 }
@@ -300,7 +300,14 @@ func (s *Server) cambiarMiClave(w http.ResponseWriter, r *http.Request) {
 		jsonErr(w, http.StatusConflict, "Tu cuenta entra con Lockatus: la contraseña se cambia en Lockatus")
 		return
 	}
-	if u.TieneClave && !auth.VerificarClave(u.ClaveHash, b.Actual) {
+	// La primera contraseña se elige solo con el link de invitación o de restablecer: una sesión
+	// (por ejemplo, la que abre un pase de la suite) no alcanza para ponerle contraseña a una cuenta
+	// que no tiene, porque con esa contraseña se entra después con el rol entero de la cuenta.
+	if !u.TieneClave || strings.HasPrefix(id.Origen, "suite:") {
+		jsonErr(w, http.StatusConflict, "Tu cuenta no tiene contraseña en Factorum: pedí un link en «Olvidé mi contraseña» o que te manden la invitación")
+		return
+	}
+	if !auth.VerificarClave(u.ClaveHash, b.Actual) {
 		s.limite.Fallo(clave)
 		jsonErr(w, http.StatusUnauthorized, "La contraseña actual no es correcta")
 		return

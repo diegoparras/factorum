@@ -18,6 +18,16 @@ func (s *Server) usuarios(w http.ResponseWriter, r *http.Request) {
 		s.fallo(w, err)
 		return
 	}
+	// Quien tiene clientes asignados ve solo a las personas que entran en su alcance (y a sí mismo).
+	if actor := IdentidadDe(r.Context()); actor.CUITs != nil {
+		visibles := []store.Usuario{}
+		for _, u := range us {
+			if u.ID == actor.UsuarioID || (u.Rol <= actor.Rol && auth.Contenido(u.CUITs, actor.CUITs)) {
+				visibles = append(visibles, u)
+			}
+		}
+		us = visibles
+	}
 	jsonOK(w, http.StatusOK, map[string]any{"usuarios": us})
 }
 
@@ -314,6 +324,11 @@ func (s *Server) restablecerUsuario(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := puedeTocar(actor, u); err != nil {
 		jsonErr(w, http.StatusForbidden, err.Error())
+		return
+	}
+	// La temporal se le muestra a quien la pide: entre pares serviría para entrar como el otro.
+	if actor.Rol < auth.Superadmin && u.Rol >= actor.Rol && u.ID != actor.UsuarioID {
+		jsonErr(w, http.StatusForbidden, fmt.Sprintf("Solo un superadmin puede restablecer la contraseña de alguien con rol %s: mandale el link por mail", u.Rol))
 		return
 	}
 	if err := sinContrasena(s, u); err != "" {

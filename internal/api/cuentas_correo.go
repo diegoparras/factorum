@@ -163,6 +163,16 @@ func (s *Server) usarLinkCuenta(w http.ResponseWriter, r *http.Request) {
 		jsonErr(w, http.StatusBadRequest, capital(err.Error()))
 		return
 	}
+	// Primero el link y después el hash: sin un link válido no se gasta memoria en la contraseña.
+	if _, _, err := s.App.Store.TokenCuenta(r.Context(), auth.HashToken(strings.TrimSpace(b.Token)), s.ahora()); err != nil {
+		if errors.Is(err, store.ErrPaseInvalido) {
+			s.limite.Fallo(clave)
+			jsonErr(w, http.StatusGone, linkVencido)
+			return
+		}
+		s.fallo(w, err)
+		return
+	}
 	hash, err := auth.HashClave(b.Clave)
 	if err != nil {
 		s.fallo(w, err)

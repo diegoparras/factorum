@@ -11,9 +11,10 @@ on:
   pull_request:
   workflow_dispatch:
 
+# Por defecto, solo lectura: las pruebas corren código de cualquier rama. Escribir (la imagen y el
+# Release) lo puede solo el job que publica.
 permissions:
-  contents: write
-  packages: write
+  contents: read
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -36,6 +37,8 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y poppler-utils tesseract-ocr tesseract-ocr-spa
       - run: test -z "$(gofmt -l . | grep -v '^.claude/')"
       - run: go vet ./...
+      - name: Vulnerabilidades conocidas (govulncheck)
+        run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
       - run: go test -race -count=1 ./...
         env:
           FACTORUM_TEST_DB: postgres://factorum:factorum@localhost:5432/factorum_test?sslmode=disable
@@ -44,6 +47,9 @@ jobs:
     needs: test
     if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      packages: write
     steps:
       - uses: actions/checkout@v7
 

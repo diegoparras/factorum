@@ -497,8 +497,15 @@ func TestAlcancePorCUITYClaves(t *testing.T) {
 	}
 	_, m = sup.pedir("POST", "/api/claves", map[string]any{"nombre": "de sup", "rol": "lectura"})
 	deSup := m["clave"].(string)
-	if st, _ := ana.pedir("DELETE", fmt.Sprintf("/api/claves/%v", m["datos"].(map[string]any)["id"]), nil); st != 200 {
-		t.Errorf("admin revoca una clave de lectura de otro: %d", st)
+	// Ana ve solo X: la clave de sup ve todos los clientes, así que no la puede revocar ni la ve.
+	if st, _ := ana.pedir("DELETE", fmt.Sprintf("/api/claves/%v", m["datos"].(map[string]any)["id"]), nil); st != 403 {
+		t.Errorf("una admin con clientes asignados no revoca una clave que ve todos: %d", st)
+	}
+	if _, l := ana.pedir("GET", "/api/claves", nil); strings.Contains(fmt.Sprint(l), "de sup") {
+		t.Errorf("una admin con clientes asignados no ve las claves fuera de su alcance: %v", l)
+	}
+	if st, _ := sup.pedir("DELETE", fmt.Sprintf("/api/claves/%v", m["datos"].(map[string]any)["id"]), nil); st != 200 {
+		t.Errorf("el superadmin la revoca: %d", st)
 	}
 	_ = deSup
 
@@ -671,6 +678,14 @@ func TestSuitePase(t *testing.T) {
 	if err != nil || u.Origen != "arcanum" || u.TieneClave {
 		t.Errorf("persona creada: %+v %v", u, err)
 	}
+	// Con la sesión de un pase no se le pone contraseña a una cuenta que no tiene: con esa contraseña
+	// se entraría después con el rol entero de la cuenta, sin el tope de la clave.
+	if st, _ := n.pedir("POST", "/api/sesion/clave", map[string]string{"actual": "", "nueva": "una clave elegida desde el pase"}); st != 409 {
+		t.Errorf("fijar la contraseña desde un pase: %d", st)
+	}
+	if u, _ := e.app.Store.UsuarioPorEmail(context.Background(), "nueva@ejemplo.com"); u.TieneClave {
+		t.Error("la cuenta creada por la suite quedó con contraseña")
+	}
 	// Reusado.
 	if n2, loc := entrar(url); loc != "/?aviso=pase" {
 		t.Errorf("pase reusado: %q", loc)
@@ -717,8 +732,9 @@ func TestSuitePase(t *testing.T) {
 	if n, _ := entrar(m["url"].(string)); func() string { _, c := rolDe(n); return fmt.Sprint(c) }() != "["+cuitX+"]" {
 		t.Error("los CUITs se intersecan con los de la clave")
 	}
-	if u, _ := e.app.Store.UsuarioPorEmail(context.Background(), "mixta@ejemplo.com"); len(u.CUITs) != 2 {
-		t.Errorf("la persona se crea con los CUITs que trae: %v", u.CUITs)
+	// Y la cuenta nace con lo que la clave puede dar, no con todo lo que trae el pedido.
+	if u, _ := e.app.Store.UsuarioPorEmail(context.Background(), "mixta@ejemplo.com"); fmt.Sprint(u.CUITs) != "["+cuitX+"]" {
+		t.Errorf("la persona se crea con los CUITs de la clave como máximo: %v", u.CUITs)
 	}
 	_, _ = e.altaUsuario(t, sup, "ye@ejemplo.com", "usuario", []string{cuitY})
 	if st, _ := pedirPase(soloX, map[string]any{"app": "arcanum", "email": "ye@ejemplo.com", "rol": "operador"}); st != 403 {

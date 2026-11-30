@@ -86,8 +86,9 @@ func (s *Server) emitirPase(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		// Se crea con el rol topeado: nadie nace superadmin por venir de otra app.
+		// Y con los clientes de la clave como máximo: una clave limitada no crea cuentas que ven todo.
 		u, err = s.App.Store.CrearUsuario(ctx, store.UsuarioNuevo{Email: email, Nombre: nombreLimpio(b.Nombre, email),
-			Rol: min(rolOrigen, id.SuiteTope), CUITs: cuitsOrigen, Origen: app})
+			Rol: min(rolOrigen, id.SuiteTope), CUITs: auth.Intersecar(cuitsOrigen, id.CUITs), Origen: app})
 		if errors.Is(err, store.ErrEmailUsado) { // se creó en paralelo
 			u, err = s.App.Store.UsuarioPorEmail(ctx, email)
 		} else if err == nil {
@@ -154,7 +155,7 @@ func (s *Server) entrarConPase(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/?aviso=pase", http.StatusSeeOther)
 		return
 	}
-	s.ponerCookie(w, nuevo)
+	s.ponerCookie(w, r, nuevo)
 	s.auditarComo(r, &auth.Identidad{Tipo: auth.TipoSesion, Email: u.Email, UsuarioID: u.ID}, "suite.pase_usado", u.Email,
 		map[string]any{"app": p.App, "rol": p.Rol.String()})
 	http.Redirect(w, r, "/", http.StatusSeeOther)

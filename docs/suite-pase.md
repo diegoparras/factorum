@@ -30,6 +30,7 @@ el pase es para cuando no lo están (y no se rompe si lo están). En Factorum, e
   2. Si la persona **ya existe** en R (por email, sin distinguir mayúsculas): usa el rol y los CUITs **de R** (no se escala por venir de la otra app). Si está desactivada: `403`.
   3. Si **no existe**: la crea (origen = `app`) con el rol traducido y los CUITs recibidos, salvo que R tenga apagada la creación automática (`403`).
   4. En los dos casos el rol queda **topeado** por el rol tope de la clave, y los CUITs se **intersecan** con los de la clave si la clave tiene CUITs.
+  5. Una cuenta creada con el pase nace, como mucho, con los CUITs de la clave. Con la sesión de un pase no se elige ni se cambia la contraseña local de la cuenta (así el tope de la clave no se esquiva entrando después con contraseña).
   5. Si con eso no queda ningún rol válido: `403`.
 - Si R no tiene URL pública configurada: `409 {"ok":false,"error":"Falta la URL pública de <R>"}`.
 - Respuesta `200`:

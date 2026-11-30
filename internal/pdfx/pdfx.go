@@ -11,6 +11,7 @@ import (
 	"image"
 	_ "image/jpeg"
 	_ "image/png"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -164,6 +165,7 @@ func (d *docPoppler) Imagenes(ctx context.Context, maxPaginas int) (map[int][]im
 	}
 	sort.Slice(ents, func(i, j int) bool { return ents[i].Name() < ents[j].Name() })
 	res := map[int][]image.Image{}
+	n := 0
 	for _, e := range ents {
 		m := nombreImagen.FindStringSubmatch(e.Name())
 		if m == nil {
@@ -174,12 +176,15 @@ func (d *docPoppler) Imagenes(ctx context.Context, maxPaginas int) (map[int][]im
 		if err != nil {
 			continue
 		}
-		img, _, err := image.Decode(f)
+		img, err := Decodificar(f)
 		f.Close()
 		if err != nil {
 			continue
 		}
 		res[pag] = append(res[pag], img)
+		if n++; n >= maxImagenesPorDoc {
+			break
+		}
 	}
 	return res, nil
 }
@@ -191,6 +196,7 @@ func (d *docPoppler) Rasterizar(ctx context.Context, pagina, dpi int, gris bool)
 	if dpi <= 0 {
 		dpi = 150
 	}
+	dpi = d.dpiAcotado(ctx, pagina, dpi)
 	pref := filepath.Join(d.dir, fmt.Sprintf("r-%d-%d", pagina, dpi))
 	args := []string{"-r", strconv.Itoa(dpi), "-f", strconv.Itoa(pagina), "-l", strconv.Itoa(pagina), "-png", "-singlefile"}
 	if gris {
@@ -204,9 +210,63 @@ func (d *docPoppler) Rasterizar(ctx context.Context, pagina, dpi int, gris bool)
 	if err != nil {
 		return nil, nil, err
 	}
-	img, _, err := image.Decode(bytes.NewReader(b))
+	img, err := Decodificar(bytes.NewReader(b))
 	if err != nil {
 		return nil, nil, err
 	}
 	return img, b, nil
+}
+
+// Topes contra las bombas de descompresión: una imagen de pocos KB puede declarar decenas de miles
+// de píxeles por lado y pedir gigas de memoria al decodificarla; una página con un MediaBox enorme,
+// lo mismo al rasterizarla.
+const (
+	// MaxPixeles es lo máximo que se decodifica (una hoja A3 a 300 DPI son unos 17 millones).
+	MaxPixeles = 60_000_000
+	// maxLadoPagina es el lado más largo, en píxeles, de una página rasterizada (A4 a 300 DPI: 3508).
+	maxLadoPagina = 6000
+	// maxImagenesPorDoc: cuántas imágenes incrustadas de un PDF se miran como mucho.
+	maxImagenesPorDoc = 200
+)
+
+// ErrImagenEnorme: la imagen declara más píxeles de los que se aceptan.
+var ErrImagenEnorme = errors.New("la imagen es demasiado grande (más de 60 megapíxeles)")
+
+// Decodificar lee una imagen mirando antes su tamaño declarado: si pasa de MaxPixeles no la abre.
+func Decodificar(r io.Reader) (image.Image, error) {
+	var cab bytes.Buffer
+	cfg, _, err := image.DecodeConfig(io.TeeReader(r, &cab))
+	if err != nil {
+		return nil, err
+	}
+	if cfg.Width <= 0 || cfg.Height <= 0 || int64(cfg.Width)*int64(cfg.Height) > MaxPixeles {
+		return nil, ErrImagenEnorme
+	}
+	img, _, err := image.Decode(io.MultiReader(&cab, r))
+	return img, err
+}
+
+var tamanoPagina = regexp.MustCompile(`(?m)^Page\s+\d+\s+size:\s+([0-9.]+)\s+x\s+([0-9.]+)\s+pts`)
+
+// dpiAcotado baja la resolución pedida si la página es tan grande que rasterizada pasaría de
+// maxLadoPagina. Si no se puede saber el tamaño, deja la pedida (Decodificar frena después).
+func (d *docPoppler) dpiAcotado(ctx context.Context, pagina, dpi int) int {
+	out, err := d.correr(ctx, "pdfinfo", "-f", strconv.Itoa(pagina), "-l", strconv.Itoa(pagina), d.archivo)
+	if err != nil {
+		return dpi
+	}
+	m := tamanoPagina.FindSubmatch(out)
+	if m == nil {
+		return dpi
+	}
+	w, _ := strconv.ParseFloat(string(m[1]), 64)
+	h, _ := strconv.ParseFloat(string(m[2]), 64)
+	lado := max(w, h)
+	if lado <= 0 {
+		return dpi
+	}
+	if tope := int(maxLadoPagina * 72 / lado); tope < dpi {
+		return max(tope, 1)
+	}
+	return dpi
 }

@@ -27,6 +27,16 @@ func (s *Server) claves(w http.ResponseWriter, r *http.Request) {
 		s.fallo(w, err)
 		return
 	}
+	// Quien tiene clientes asignados ve solo las claves que entran en su alcance.
+	if actor := IdentidadDe(r.Context()); actor.CUITs != nil {
+		visibles := []store.ClaveAPI{}
+		for _, k := range ks {
+			if auth.Contenido(k.CUITs, actor.CUITs) {
+				visibles = append(visibles, k)
+			}
+		}
+		ks = visibles
+	}
 	jsonOK(w, http.StatusOK, map[string]any{"claves": ks})
 }
 
@@ -125,6 +135,10 @@ func (s *Server) revocarClave(w http.ResponseWriter, r *http.Request) {
 	}
 	if k.Rol > actor.Rol || (k.Suite && k.SuiteTope > actor.Rol) {
 		jsonErr(w, http.StatusForbidden, fmt.Sprintf("No podés revocar una clave de rol %s", max(k.Rol, k.SuiteTope)))
+		return
+	}
+	if !auth.Contenido(k.CUITs, actor.CUITs) {
+		jsonErr(w, http.StatusForbidden, "Esa clave ve clientes que no están entre los tuyos")
 		return
 	}
 	if err := s.App.Store.RevocarClave(r.Context(), id); err != nil {

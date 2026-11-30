@@ -76,7 +76,13 @@ var _ canal.Canal = (*Webhook)(nil)
 func New(cfg Config) *Webhook {
 	hc := cfg.HTTP
 	if hc == nil {
-		hc = &http.Client{}
+		hc = &http.Client{CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			// El aviso va a la URL configurada y a ningún otro lado.
+			if len(via) >= 5 || (len(via) > 0 && req.URL.Host != via[0].URL.Host) {
+				return http.ErrUseLastResponse
+			}
+			return nil
+		}}
 	}
 	return &Webhook{
 		cfg:           cfg,

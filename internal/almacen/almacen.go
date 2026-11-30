@@ -13,6 +13,8 @@ import (
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -162,7 +164,7 @@ func (a *Almacen) Leer(ctx context.Context, clave string) ([]byte, error) {
 	b, resp := a.backends()
 	obj, err := b.Traer(ctx, clave)
 	if err == nil {
-		datos, err := a.Abrir(obj)
+		datos, err := a.abrirVerificado(clave, obj)
 		if err == nil || resp == nil {
 			return datos, err
 		}
@@ -173,7 +175,23 @@ func (a *Almacen) Leer(ctx context.Context, clave string) ([]byte, error) {
 	if obj, err = resp.Traer(ctx, clave); err != nil {
 		return nil, err
 	}
-	return a.Abrir(obj)
+	return a.abrirVerificado(clave, obj)
+}
+
+// abrirVerificado abre el objeto y, si es un original ("originales/<sha256>"), controla que el
+// contenido sea el de ese hash: el cifrado no ata el objeto a su clave, así que quien pudiera
+// escribir en el disco o en el bucket podría cambiar un original por otro sin romper nada más.
+func (a *Almacen) abrirVerificado(clave string, obj []byte) ([]byte, error) {
+	datos, err := a.Abrir(obj)
+	if err != nil {
+		return nil, err
+	}
+	if sha, ok := strings.CutPrefix(clave, "originales/"); ok && len(sha) == 64 {
+		if h := sha256.Sum256(datos); hex.EncodeToString(h[:]) != strings.ToLower(sha) {
+			return nil, errors.New("el original guardado no coincide con su hash (¿alguien lo cambió?)")
+		}
+	}
+	return datos, nil
 }
 
 // borrador es un backend que sabe borrar (el disco y S3).

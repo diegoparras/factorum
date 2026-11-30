@@ -2,6 +2,25 @@
 
 Cada versión publicada tiene su sección. La imagen Docker toma la versión de la primera.
 
+## [0.11.3] - 2026-11-30
+
+### Seguridad
+
+Arreglos de una revisión de seguridad completa. Conviene actualizar.
+
+- **Pase de la suite**: con la sesión que abre un pase ya no se le puede poner contraseña a una cuenta que no tiene. La primera contraseña se elige solo con el link de invitación o el de «Olvidé mi contraseña». Las cuentas que crea una clave de la suite nacen, como mucho, con los clientes de esa clave, y el tope de una clave baja si le bajan el rol a su dueña.
+- **Originales**: el archivo se guarda y se sirve como lo que es (PDF o imagen), no como lo que dice quien lo sube. Lo que devuelve la API no ejecuta nada si se abre en el navegador.
+- **Clientes y canales**: quien tiene clientes asignados ya no ve ni cambia el mapa de remitentes de toda la instalación. Tampoco ve las personas, las claves ni la auditoría de otros clientes, ni revoca claves ajenas o suma remitentes permitidos.
+- **Archivos tramposos**: una imagen o un PDF que declaran un tamaño enorme (más de 60 megapíxeles) no se abren, y un ZIP no se expande a más de 8 veces el tamaño máximo de un archivo en todo el pedido.
+- **Libro IVA**: bajar el ZIP con la sesión del navegador pide la cabecera `X-Factorum` (un link desde otro sitio ya no puede dejar un período como presentado). Con clave de API no cambia nada.
+- **Correo entrante**: el `+CUIT` de la dirección solo vale en el dominio de la casilla (la cuenta de IMAP o de Gmail, o el destinatario del sobre). Una copia a otro dominio ya no elige el cliente.
+- **Exportar a CSV**: una razón social o un nombre de archivo que empieza con `=`, `+`, `-` o `@` sale con un apóstrofo adelante, para que la planilla no lo tome como fórmula.
+- **Rubro del emisor**: corregirlo sigue recordándose para lo que se cargue después, pero los comprobantes ya cargados cambian solo en el cliente donde se corrigió.
+- **Claves guardadas**: si cambiás el servidor de Arcanum, del correo (SMTP o IMAP), de R2 o de Lockatus, hay que escribir la clave de nuevo. La guardada no se manda a otro servidor, ni al guardar ni al probar.
+- **Contraseñas y sesiones**: una contraseña nueva anula los links de invitación o de restablecer que quedaban. Una sesión dura 30 días como máximo aunque se use todos los días. Entre admins no se restablece la contraseña (lo hace un superadmin o va el link por mail).
+- **Detrás de un proxy**: la IP de quien entra se toma de lo que anota el proxy, no de lo que manda el navegador, así que los límites de intentos no se saltean. Si hay más de un proxy en cadena, listalos en `FACTORUM_PROXIES`. La cookie de sesión sale con `Secure` también cuando el HTTPS lo pone el proxy.
+- Menos memoria en el peor caso del login (los hashes de contraseña corren de a pocos), los originales se controlan contra su hash al leerlos, las claves de Arcanum y del webhook no siguen redirecciones a otro servidor, y la imagen se compila con Go 1.26.11.
+
 ## [0.11.2] - 2026-11-30
 
 ### Arreglos

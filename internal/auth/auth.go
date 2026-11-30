@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"runtime"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -302,13 +303,24 @@ const (
 	argonLargo = 32
 )
 
+// cupoArgon limita cuántos hashes argon2id corren a la vez: cada uno pide 19 MiB, y el login no
+// pide sesión, así que sin tope cualquiera podría dejar al servidor sin memoria con pedidos en
+// paralelo. Los que sobran esperan su turno.
+var cupoArgon = make(chan struct{}, max(2, min(runtime.NumCPU(), 8)))
+
+func argon2Acotado(p, sal []byte, t, m uint32, hilos uint8, largo uint32) []byte {
+	cupoArgon <- struct{}{}
+	defer func() { <-cupoArgon }()
+	return argon2.IDKey(p, sal, t, m, hilos, largo)
+}
+
 // HashClave arma el hash argon2id en formato PHC: $argon2id$v=19$m=...,t=...,p=...$sal$hash.
 func HashClave(p string) (string, error) {
 	sal := make([]byte, 16)
 	if _, err := rand.Read(sal); err != nil {
 		return "", err
 	}
-	h := argon2.IDKey([]byte(p), sal, argonTiem, argonMem, argonHilos, argonLargo)
+	h := argon2Acotado([]byte(p), sal, argonTiem, argonMem, argonHilos, argonLargo)
 	b64 := base64.RawStdEncoding
 	return fmt.Sprintf("$argon2id$v=%d$m=%d,t=%d,p=%d$%s$%s", argon2.Version, argonMem, argonTiem, argonHilos, b64.EncodeToString(sal), b64.EncodeToString(h)), nil
 }
@@ -334,7 +346,7 @@ func VerificarClave(hash, p string) bool {
 	if err1 != nil || err2 != nil || len(h) == 0 {
 		return false
 	}
-	otro := argon2.IDKey([]byte(p), sal, t, m, hilos, uint32(len(h)))
+	otro := argon2Acotado([]byte(p), sal, t, m, hilos, uint32(len(h)))
 	return subtle.ConstantTimeCompare(h, otro) == 1
 }
 

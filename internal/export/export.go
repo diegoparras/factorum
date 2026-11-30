@@ -219,6 +219,8 @@ func CSV(w io.Writer, filas []Fila) error {
 				if !c.monto {
 					reg[i] = strings.TrimRight(strings.TrimRight(strings.Replace(fmt.Sprintf("%.4f", x), ".", ",", 1), "0"), ",")
 				}
+			case string:
+				reg[i] = celdaSegura(x) // razón social, nombre de archivo, fecha del QR: vienen de afuera
 			default:
 				reg[i] = fmt.Sprint(x)
 			}

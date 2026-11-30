@@ -375,7 +375,7 @@ func ConciliacionCSV(w io.Writer, r *conciliar.Resultado, grupo string) error {
 // celdaSegura: un texto que empieza con =, +, - o @ lo tomaría Excel como fórmula (un nombre de
 // emisor o de archivo puede venir de afuera).
 func celdaSegura(s string) string {
-	if s != "" && strings.ContainsRune("=+-@\t\r", rune(s[0])) {
+	if t := strings.TrimLeft(s, " \u00a0"); t != "" && strings.ContainsRune("=+-@\t\r\n", rune(t[0])) {
 		return "'" + s
 	}
 	return s

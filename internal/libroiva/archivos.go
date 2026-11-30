@@ -54,7 +54,7 @@ func ar(v modelo.Importe) string { return strings.ReplaceAll(v.String(), ".", ",
 
 // celda evita que una planilla tome un texto como fórmula.
 func celda(s string) string {
-	if s != "" && strings.ContainsRune("=+-@\t\r", rune(s[0])) {
+	if t := strings.TrimLeft(s, " \u00a0"); t != "" && strings.ContainsRune("=+-@\t\r\n", rune(t[0])) {
 		return "'" + s
 	}
 	return s
@@ -163,7 +163,7 @@ func (r *Resultado) ResumenCSV(nombreCliente string, generado time.Time) []byte 
 			ant = "Sí"
 		}
 		fila(fechaAR(x.Fecha), fmt.Sprintf("%03d", x.Tipo), x.NombreTipo, fmt.Sprintf("%05d", x.PuntoVenta), strconv.FormatInt(x.Numero, 10), x.Despacho,
-			docNro, celda(x.Contraparte), x.Moneda, strings.Replace(strconv.FormatFloat(x.Cotizacion, 'f', -1, 64), ".", ",", 1),
+			docNro, celda(x.Contraparte), celda(x.Moneda), strings.Replace(strconv.FormatFloat(x.Cotizacion, 'f', -1, 64), ".", ",", 1),
 			ar(sg*x.NetoGravado()), ar(sg*x.NoGravado), ar(sg*x.Exento), ar(sg*x.IVA), ar(sg*x.CreditoFiscal), ar(sg*x.Percepciones()), ar(sg*x.OtrosTributos), ar(sg*x.Total),
 			strings.TrimSpace(x.CodigoOperacion), strings.Join(alis, " | "), ant, x.Estado, id)
 	}

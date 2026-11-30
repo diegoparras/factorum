@@ -6,8 +6,11 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
+	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/diegoparras/factorum/internal/auth"
@@ -107,7 +110,7 @@ func (s *Server) identificarClave(ctx context.Context, k string) (*auth.Identida
 	}
 	return &auth.Identidad{
 		Tipo: auth.TipoClave, Rol: min(c.Rol, c.DuenoRol), CUITs: auth.Intersecar(c.CUITs, c.DuenoCUITs),
-		ClaveID: c.ID, ClavePrefijo: c.Prefijo, Suite: c.Suite, SuiteTope: c.SuiteTope,
+		ClaveID: c.ID, ClavePrefijo: c.Prefijo, Suite: c.Suite, SuiteTope: min(c.SuiteTope, c.DuenoRol),
 	}, nil
 }
 
@@ -233,45 +236,106 @@ func (s *Server) csrfOK(r *http.Request) bool {
 	return strings.EqualFold(u.Host, host)
 }
 
-// detrasDeProxy: el pedido llegó desde una IP privada o local (un proxy inverso del mismo servidor
-// o de la red interna), así que sus cabeceras X-Forwarded-* son creíbles.
+// proxiesConfiables sale de FACTORUM_PROXIES: las IPs o redes (CIDR) de los proxies inversos que
+// están adelante de Factorum, separadas por coma. Sin la variable, se le cree solo al proxy que
+// conecta, y solo si viene de una IP local o privada.
+var proxiesConfiables = sync.OnceValue(func() []netip.Prefix {
+	var res []netip.Prefix
+	for _, x := range strings.Split(os.Getenv("FACTORUM_PROXIES"), ",") {
+		x = strings.TrimSpace(x)
+		if x == "" {
+			continue
+		}
+		if p, err := netip.ParsePrefix(x); err == nil {
+			res = append(res, p.Masked())
+		} else if a, err := netip.ParseAddr(x); err == nil {
+			res = append(res, netip.PrefixFrom(a.Unmap(), a.Unmap().BitLen()))
+		}
+	}
+	return res
+})
+
+// esProxy: esa IP es de un proxy de confianza.
+func esProxy(lista []netip.Prefix, ip string) bool {
+	a, err := netip.ParseAddr(strings.TrimSpace(ip))
+	if err != nil {
+		return false
+	}
+	a = a.Unmap()
+	if lista == nil {
+		return a.IsLoopback() || a.IsPrivate()
+	}
+	for _, p := range lista {
+		if p.Contains(a) {
+			return true
+		}
+	}
+	return false
+}
+
+// detrasDeProxy: el pedido llegó desde un proxy de confianza (FACTORUM_PROXIES o, sin la variable,
+// una IP privada o local), así que sus cabeceras X-Forwarded-* son creíbles.
 func detrasDeProxy(r *http.Request) bool {
 	h, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
 		h = r.RemoteAddr
 	}
-	ip := net.ParseIP(h)
-	return ip != nil && (ip.IsLoopback() || ip.IsPrivate())
+	return esProxy(proxiesConfiables(), h)
 }
 
 // ipDe es la IP de quien pide (la del proxy si el pedido no pasó por uno de confianza).
 func ipDe(r *http.Request) string {
+	return ipCliente(proxiesConfiables(), r)
+}
+
+// ipCliente lee X-Forwarded-For de derecha a izquierda: cada proxy agrega al final la IP de quien
+// se le conectó, así que lo de la izquierda lo escribe el cliente y no vale. Sin lista de proxies se
+// toma la última (la que anotó el proxy que conecta); con lista, la última que no es un proxy.
+func ipCliente(lista []netip.Prefix, r *http.Request) string {
 	h, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
 		h = r.RemoteAddr
 	}
-	if detrasDeProxy(r) {
-		if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
-			if p := strings.TrimSpace(strings.Split(xff, ",")[0]); net.ParseIP(p) != nil {
+	if !esProxy(lista, h) {
+		return h
+	}
+	if xff := strings.Join(r.Header.Values("X-Forwarded-For"), ","); strings.TrimSpace(xff) != "" {
+		partes := strings.Split(xff, ",")
+		for i := len(partes) - 1; i >= 0; i-- {
+			p := strings.TrimSpace(partes[i])
+			if net.ParseIP(p) == nil {
+				break // algo raro en la cadena: no se le cree a lo que hay más a la izquierda
+			}
+			if lista == nil || !esProxy(lista, p) || i == 0 {
 				return p
 			}
 		}
-		if xr := strings.TrimSpace(r.Header.Get("X-Real-IP")); net.ParseIP(xr) != nil {
-			return xr
-		}
+		return h
+	}
+	if xr := strings.TrimSpace(r.Header.Get("X-Real-IP")); net.ParseIP(xr) != nil {
+		return xr
 	}
 	return h
 }
 
-// ponerCookie abre la sesión en el navegador.
-func (s *Server) ponerCookie(w http.ResponseWriter, token string) {
-	http.SetCookie(w, &http.Cookie{Name: CookieSesion, Value: token, Path: "/", HttpOnly: true, SameSite: http.SameSiteLaxMode,
-		Secure: s.App.Config().EsHTTPS()})
+// esSeguro: la conexión del navegador es HTTPS (por la URL pública, por TLS directo o porque lo
+// dice un proxy de confianza). Decide el atributo Secure de las cookies.
+func (s *Server) esSeguro(r *http.Request) bool {
+	if s.App.Config().EsHTTPS() || r.TLS != nil {
+		return true
+	}
+	return detrasDeProxy(r) && strings.EqualFold(strings.TrimSpace(strings.Split(r.Header.Get("X-Forwarded-Proto"), ",")[0]), "https")
 }
 
-func (s *Server) borrarCookie(w http.ResponseWriter) {
+// ponerCookie abre la sesión en el navegador.
+func (s *Server) ponerCookie(w http.ResponseWriter, r *http.Request, token string) {
+	http.SetCookie(w, &http.Cookie{Name: CookieSesion, Value: token, Path: "/", HttpOnly: true, SameSite: http.SameSiteLaxMode,
+		Secure: s.esSeguro(r)})
+}
+
+func (s *Server) borrarCookie(w http.ResponseWriter, r *http.Request) {
 	http.SetCookie(w, &http.Cookie{Name: CookieSesion, Value: "", Path: "/", HttpOnly: true, SameSite: http.SameSiteLaxMode,
-		Secure: s.App.Config().EsHTTPS(), MaxAge: -1})
+		Secure: s.esSeguro(r), MaxAge: -1})
 }
 
 // abrirSesion crea la sesión de una persona y pone la cookie.
@@ -290,7 +354,7 @@ func (s *Server) abrirSesionCon(w http.ResponseWriter, r *http.Request, u *store
 	if err := s.App.Store.MarcarIngreso(r.Context(), u.ID); err != nil {
 		s.Log.Warn("no se pudo anotar el ingreso", "error", err)
 	}
-	s.ponerCookie(w, token)
+	s.ponerCookie(w, r, token)
 	return nil
 }
 

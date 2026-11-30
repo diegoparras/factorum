@@ -566,6 +566,15 @@ func TestAvisosPorMail(t *testing.T) {
 	e := armarCorreo(t, func(c *config.Config) {
 		c.AvisoLote, c.AvisoAlertas, c.AvisoSemanal = true, true, true
 		c.AvisoLoteA, c.AvisoAlertasA = []string{"estudio@estudio.com"}, []string{"socio@estudio.com"}
+	}, func(a *app.App) {
+		// El resumen semanal sale solo los lunes: si la prueba corre un lunes, el reloj de la app
+		// marca martes, así el único resumen es el que se pide más abajo con su fecha.
+		a.Reloj = func() time.Time {
+			if n := time.Now(); n.In(time.FixedZone("ART", -3*3600)).Weekday() == time.Monday {
+				return n.AddDate(0, 0, 1)
+			}
+			return time.Now()
+		}
 	})
 	sup := e.crearSuperadmin(t)
 	// Un admin de otro cliente: no recibe la alerta de este.

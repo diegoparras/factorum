@@ -10,7 +10,7 @@ func TestProblemaDireccion(t *testing.T) {
 		{"Factorum <facturas@estudio.com.ar>", ""},
 		{"facturas@estudio.com.ar", ""},
 		{"  ", ""},
-		{"Factorum (estudio@ejemplo.com.ar)", "Escribila así: Factorum <estudio@ejemplo.com.ar>"},
+		{"Factorum (facturas@gmail.com)", "Escribila así: Factorum <facturas@gmail.com>"},
 		{"Estudio Parras ( a@b.com )", "Escribila así: Estudio Parras <a@b.com>"},
 		{"Factorum", "no es una dirección válida"},
 	} {

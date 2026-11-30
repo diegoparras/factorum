@@ -125,6 +125,13 @@ func TestReglas(t *testing.T) {
 	if c := correo.CUITDeDestinatarios([]string{"facturas@e.com", "facturas+20222222223@e.com"}); c != "20222222223" {
 		t.Errorf("+CUIT: %q", c)
 	}
+	// El +CUIT vale solo en el dominio de la casilla: un Cc a otro dominio lo escribe quien manda.
+	if c := correo.CUITDeDestinatarios([]string{"facturas@e.com", "x+20222222223@malo.com"}); c != "" {
+		t.Errorf("un +CUIT de otro dominio no elige el cliente: %q", c)
+	}
+	if c := correo.CUITDeDestinatarios([]string{"x+20222222223@malo.com", "facturas+20333333334@e.com"}, "e.com"); c != "20333333334" {
+		t.Errorf("con el dominio de la casilla conocido: %q", c)
+	}
 	if c := correo.CUITDeDestinatarios([]string{"facturas+20222222224@e.com"}); c != "" {
 		t.Errorf("dígito verificador mal: %q", c)
 	}

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -24,10 +25,15 @@ import (
 // Prueba hace una prueba real de una sección con la configuración que se le pasa y dice qué pasó.
 type Prueba func(ctx context.Context, c *config.Config) (string, error)
 
-// seccionesDe: lo que cada rol ve y cambia. Un admin solo los clientes; un superadmin, todo.
+// seccionesDe: lo que cada rol ve y cambia. Un admin solo los clientes; un superadmin, todo. El
+// mapa remitente → cliente es de toda la instalación: un admin limitado a algunos clientes no lo
+// ve ni lo cambia (podría mandarse a sus clientes las facturas que llegan para otros).
 func seccionesDe(id *auth.Identidad) []string {
 	if id.Rol >= auth.Superadmin {
 		return ajustes.Secciones
+	}
+	if id.CUITs != nil {
+		return []string{}
 	}
 	return []string{"clientes"}
 }
@@ -69,6 +75,49 @@ func (s *Server) responderConfiguracion(w http.ResponseWriter, r *http.Request, 
 	jsonOK(w, http.StatusOK, res)
 }
 
+// destinosConSecreto: cada servidor configurable y la clave guardada que se le manda.
+var destinosConSecreto = []struct {
+	destino, secreto, nombre string
+	host, clave              func(*config.Config) string
+}{
+	{"arcanum.url", "arcanum.api_key", "Arcanum", func(c *config.Config) string { return c.ArcanumURL }, func(c *config.Config) string { return c.ArcanumAPIKey }},
+	{"smtp.host", "smtp.clave", "el correo saliente", func(c *config.Config) string { return c.SMTPHost }, func(c *config.Config) string { return c.SMTPClave }},
+	{"imap.host", "imap.clave", "el correo entrante", func(c *config.Config) string { return c.IMAPHost }, func(c *config.Config) string { return c.IMAPClave }},
+	{"r2.endpoint", "r2.secret_key", "R2", func(c *config.Config) string { return c.R2Endpoint }, func(c *config.Config) string { return c.R2SecretKey }},
+	{"lockatus.emisor", "lockatus.client_secret", "Lockatus", func(c *config.Config) string { return c.OIDCEmisor }, func(c *config.Config) string { return c.OIDCClienteSecreto }},
+}
+
+// hostDe saca el host de una URL o de un "host" suelto, para comparar destinos.
+func hostDe(v string) string {
+	v = strings.ToLower(strings.TrimSpace(v))
+	if u, err := url.Parse(v); err == nil && u.Host != "" {
+		return u.Host
+	}
+	return strings.TrimRight(v, "/")
+}
+
+// secretoAOtroDestino: si los cambios apuntan un servicio a otro servidor y no traen su clave de
+// nuevo, devuelve el mensaje para rechazarlos. Una clave guardada (o fijada por el servidor) no se
+// manda a un servidor distinto del que la recibió: quien cambia el destino la vuelve a escribir.
+func secretoAOtroDestino(actual *config.Config, cambios map[string]json.RawMessage, saltear ...string) string {
+	for _, d := range destinosConSecreto {
+		raw, ok := cambios[d.destino]
+		if !ok || slices.Contains(saltear, d.destino) || d.clave(actual) == "" || d.host(actual) == "" {
+			continue
+		}
+		var nuevo string
+		if json.Unmarshal(raw, &nuevo) != nil || strings.TrimSpace(nuevo) == "" || hostDe(nuevo) == hostDe(d.host(actual)) {
+			continue
+		}
+		var clave string
+		if r, ok := cambios[d.secreto]; ok && json.Unmarshal(r, &clave) == nil && strings.TrimSpace(clave) != "" {
+			continue
+		}
+		return fmt.Sprintf("Cambiaste el servidor de %s: escribí de nuevo su clave. La que está guardada no se manda a otro servidor.", d.nombre)
+	}
+	return ""
+}
+
 // PUT /api/configuracion {cambios: {clave: valor|null}}
 func (s *Server) guardarConfiguracion(w http.ResponseWriter, r *http.Request) {
 	if s.Ajustes == nil {
@@ -107,6 +156,10 @@ func (s *Server) guardarConfiguracion(w http.ResponseWriter, r *http.Request) {
 	if raw, ok := b.Cambios["lockatus.solo"]; ok && strings.TrimSpace(string(raw)) == "true" && !s.App.Config().OIDCSolo && id.Origen != OrigenLockatus {
 		// Para no quedar afuera: quien lo prende ya entró con Lockatus, así que su cuenta anda.
 		jsonErr(w, http.StatusConflict, "Para activar «Solo se entra con Lockatus», primero cerrá sesión y entrá con Lockatus: así queda probado que tu cuenta entra.")
+		return
+	}
+	if msg := secretoAOtroDestino(s.App.Config(), b.Cambios); msg != "" {
+		jsonErr(w, http.StatusConflict, msg)
 		return
 	}
 	if !s.prepararCambiosIA(w, b.Cambios) {
@@ -166,6 +219,11 @@ func (s *Server) probarConfiguracion(w http.ResponseWriter, r *http.Request) {
 	}
 	if sec == "ia" && !ok { // la IA tiene su propia prueba: manda un ticket y dice qué leyó
 		s.probarIA(w, r, b.Cambios, b.AceptarAvisoIA)
+		return
+	}
+	// La prueba de Lockatus solo lee el discovery: no manda el secreto del cliente.
+	if msg := secretoAOtroDestino(s.App.Config(), b.Cambios, "lockatus.emisor"); msg != "" {
+		jsonOK(w, http.StatusOK, map[string]any{"exito": false, "mensaje": msg})
 		return
 	}
 	cfg, err := s.Ajustes.Aplicar(b.Cambios)

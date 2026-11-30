@@ -255,7 +255,11 @@ func (s *Server) envolver(h http.Handler) http.Handler {
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		w.Header().Set("X-Frame-Options", "SAMEORIGIN")
 		if !strings.HasPrefix(r.URL.Path, "/api/") && r.URL.Path != "/mcp" {
-			w.Header().Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; frame-src 'self' blob:; object-src 'self' blob:")
+			w.Header().Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; frame-src 'self' blob:; object-src 'self' blob:; frame-ancestors 'self'")
+		} else {
+			// La API devuelve datos y archivos, nunca páginas: lo que un navegador abra desde acá no
+			// ejecuta scripts ni carga nada (un original malicioso abierto por su link, por ejemplo).
+			w.Header().Set("Content-Security-Policy", "default-src 'none'; sandbox; frame-ancestors 'self'")
 		}
 		rw := &registro{ResponseWriter: w, status: 200}
 		defer func() {
@@ -641,6 +645,11 @@ func (s *Server) rubros(w http.ResponseWriter, r *http.Request) {
 		s.fallo(w, err)
 		return
 	}
+	if IdentidadDe(r.Context()).Alcance() != nil {
+		for i := range rs {
+			rs[i].Usuario = "" // quién lo eligió puede ser de otro cliente
+		}
+	}
 	jsonOK(w, http.StatusOK, map[string]any{"rubros": rubro.Todos, "por_cuit": rs})
 }
 
@@ -677,11 +686,8 @@ func (s *Server) archivo(w http.ResponseWriter, r *http.Request) {
 		s.fallo(w, err)
 		return
 	}
-	mime := d.Mime
-	if mime == "" {
-		mime = http.DetectContentType(b)
-	}
-	w.Header().Set("Content-Type", mime)
+	// El tipo sale del contenido, nunca del que se guardó al cargar (lo declaraba quien subía).
+	w.Header().Set("Content-Type", app.TipoSeguro(b))
 	w.Header().Set("Content-Disposition", fmt.Sprintf("inline; filename=%q", strings.ReplaceAll(d.Nombre, `"`, "")))
 	w.Header().Set("Cache-Control", "private, max-age=300")
 	_, _ = w.Write(b)
@@ -702,7 +708,7 @@ func (s *Server) pagina(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !bytes.HasPrefix(b, []byte("%PDF")) {
-		w.Header().Set("Content-Type", http.DetectContentType(b))
+		w.Header().Set("Content-Type", app.TipoSeguro(b))
 		w.Header().Set("Cache-Control", "private, max-age=300")
 		_, _ = w.Write(b)
 		return

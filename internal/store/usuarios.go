@@ -226,12 +226,21 @@ func (s *Store) ActualizarUsuario(ctx context.Context, id int64, c CambiosUsuari
 			return err
 		}
 		if (c.Activo != nil && !*c.Activo) || c.ClaveHash != nil || c.Rol != nil || tocarCUITs {
-			_, err = tx.Exec(ctx, `DELETE FROM sesiones WHERE usuario_id=$1 AND id <> $2`, id, excepto)
+			if _, err = tx.Exec(ctx, `DELETE FROM sesiones WHERE usuario_id=$1 AND id <> $2`, id, excepto); err != nil {
+				return err
+			}
+		}
+		if c.ClaveHash != nil {
+			// Con contraseña nueva, los links de invitación o de restablecer que quedaban dejan de servir.
+			_, err = tx.Exec(ctx, `UPDATE tokens_cuenta SET usado=now() WHERE usuario_id=$1 AND usado IS NULL`, id)
 		}
 		return err
 	})
 	return u, err
 }
+
+// VidaMaximaSesionDias: una sesión no dura más que esto aunque se use todos los días.
+const VidaMaximaSesionDias = 30
 
 // MarcarIngreso anota la última entrada de una persona.
 func (s *Store) MarcarIngreso(ctx context.Context, id int64) error {
@@ -298,7 +307,7 @@ func (s *Store) SesionValida(ctx context.Context, id string, ahora time.Time) (*
 	var todos bool
 	err := s.Pool.QueryRow(ctx, `SELECT s.id, s.usuario_id, s.vence, s.ultimo_uso, s.ip, s.origen, s.rol_tope, s.cuits, s.cuits IS NOT NULL,
 			u.id, u.email, u.nombre, u.rol, u.cuits, u.cuits IS NULL, u.clave_hash IS NOT NULL, u.debe_cambiar, u.activo, u.origen, u.creado, u.ultimo_ingreso
-		FROM sesiones s JOIN usuarios u ON u.id = s.usuario_id WHERE s.id=$1 AND s.vence > $2`, id, ahora).
+		FROM sesiones s JOIN usuarios u ON u.id = s.usuario_id WHERE s.id=$1 AND s.vence > $2 AND s.creado > $2::timestamptz - make_interval(days => $3)`, id, ahora, VidaMaximaSesionDias).
 		Scan(&q.ID, &q.UsuarioID, &q.Vence, &q.UltimoUso, &q.IP, &q.Origen, &tope, &cuits, &q.TieneCUIT,
 			&u.ID, &u.Email, &u.Nombre, &rol, &ucuits, &todos, &u.TieneClave, &u.DebeCambiar, &u.Activo, &u.Origen, &u.Creado, &u.UltimoIngreso)
 	if errors.Is(err, pgx.ErrNoRows) {

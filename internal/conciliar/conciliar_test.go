@@ -10,7 +10,7 @@ import (
 const (
 	cliente = "30711111118"
 	prov    = "30500000001"
-	prov2   = "20314159269"
+	prov2   = "20111111112"
 )
 
 func f(id int64, tipo, pv int, num int64, fecha string, total modelo.Importe) Comprobante {

@@ -136,7 +136,7 @@ const pesos = (v) => {
   const n = Number(v || 0);
   return n.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 };
-const fecha = (s) => (s ? String(s).slice(0, 10).split('-').reverse().join('/') : '');
+const fecha = (s) => (s ? esc(String(s).slice(0, 10).split('-').reverse().join('/')) : ''); // puede venir cruda del QR o de la IA
 const cuit = (s) => { const d = soloDig(s); return d.length === 11 ? `${d.slice(0, 2)}-${d.slice(2, 10)}-${d.slice(10)}` : (s || ''); };
 const TIPOS = { 1: 'Factura A', 2: 'Nota de Débito A', 3: 'Nota de Crédito A', 6: 'Factura B', 7: 'Nota de Débito B', 8: 'Nota de Crédito B',
   11: 'Factura C', 12: 'Nota de Débito C', 13: 'Nota de Crédito C', 19: 'Factura E', 51: 'Factura M', 201: 'FCE MiPyME A', 206: 'FCE MiPyME B', 211: 'FCE MiPyME C',

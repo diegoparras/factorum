@@ -10,6 +10,11 @@ import (
 
 // GET /api/auditoria?desde&hasta&persona&accion&limite&offset
 func (s *Server) verAuditoria(w http.ResponseWriter, r *http.Request) {
+	// La auditoría es de toda la instalación: quien tiene clientes asignados no la ve.
+	if id := IdentidadDe(r.Context()); id.CUITs != nil {
+		jsonErr(w, http.StatusForbidden, "La auditoría es de toda la instalación: la ve quien tiene acceso a todos los clientes")
+		return
+	}
 	q := r.URL.Query()
 	fecha := func(k string) string {
 		v := q.Get(k)

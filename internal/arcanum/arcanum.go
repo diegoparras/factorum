@@ -30,7 +30,16 @@ func Nuevo(url, key, consultante string, timeout time.Duration) *Cliente {
 	if timeout <= 0 {
 		timeout = 60 * time.Second
 	}
-	return &Cliente{URL: strings.TrimRight(url, "/"), APIKey: key, Consultante: arca.SoloDigitos(consultante), HTTP: &http.Client{Timeout: timeout}}
+	return &Cliente{URL: strings.TrimRight(url, "/"), APIKey: key, Consultante: arca.SoloDigitos(consultante), HTTP: &http.Client{Timeout: timeout, CheckRedirect: mismoHost}}
+}
+
+// mismoHost corta las redirecciones a otro servidor: Go reenvía X-API-Key al seguirlas, y la clave
+// de Arcanum no tiene que salir del Arcanum configurado.
+func mismoHost(req *http.Request, via []*http.Request) error {
+	if len(via) >= 5 || (len(via) > 0 && req.URL.Host != via[0].URL.Host) {
+		return http.ErrUseLastResponse
+	}
+	return nil
 }
 
 // Apoc es el resultado de la base de apócrifos.

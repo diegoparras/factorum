@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/diegoparras/factorum/internal/app"
+	"github.com/diegoparras/factorum/internal/auth"
 	"github.com/diegoparras/factorum/internal/libroiva"
 )
 
@@ -72,6 +73,12 @@ func (s *Server) libroIVA(w http.ResponseWriter, r *http.Request) {
 // resumen.csv. No concilia: la conciliación solo avisa y no cambia lo que va. Bajarlo registra la
 // exportación: el período queda presentado (se puede volver a bajar).
 func (s *Server) libroIVAZip(w http.ResponseWriter, r *http.Request) {
+	// Es un GET que deja el período como presentado: con sesión pide la cabecera propia, que un
+	// link o una redirección desde otro sitio no pueden mandar (la cookie sí viaja en esos casos).
+	if id := IdentidadDe(r.Context()); id != nil && id.Tipo == auth.TipoSesion && r.Header.Get(CabeceraCSRF) != "1" {
+		jsonErr(w, http.StatusForbidden, "Pedido rechazado: falta la cabecera X-Factorum")
+		return
+	}
 	l, ok := s.libroDe(w, r, false)
 	if !ok {
 		return

@@ -285,7 +285,7 @@ func (p *Pipeline) leerPDF(ctx context.Context, datos []byte, op Opciones, res *
 }
 
 func (p *Pipeline) leerImagen(ctx context.Context, datos []byte, op Opciones, res *modelo.Resultado, usar func(string)) ([]grupo, error) {
-	img, _, err := image.Decode(bytes.NewReader(datos))
+	img, err := pdfx.Decodificar(bytes.NewReader(datos))
 	if err != nil {
 		return nil, fmt.Errorf("imagen ilegible: %w", err)
 	}

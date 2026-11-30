@@ -232,7 +232,12 @@ func (a *App) Canales() []canal.Estado {
 type Archivo = canal.Archivo
 
 // Expandir abre los ZIP y descarta lo que no es PDF ni imagen. Devuelve también los descartados.
+//
+// Contra las bombas ZIP hay un presupuesto para todo el pedido (no por ZIP): lo descomprimido no
+// pasa de 8 veces el tamaño máximo de un archivo ni de maxEntradasZip entradas.
 func Expandir(arch []Archivo, maxBytes int64) (ok []Archivo, descartados []string) {
+	var total int64
+	entradas := 0
 	for _, f := range arch {
 		if int64(len(f.Datos)) > maxBytes {
 			descartados = append(descartados, f.Nombre+" (muy grande)")
@@ -244,7 +249,6 @@ func Expandir(arch []Archivo, maxBytes int64) (ok []Archivo, descartados []strin
 				descartados = append(descartados, f.Nombre+" (ZIP ilegible)")
 				continue
 			}
-			var total int64
 			for _, zf := range zr.File {
 				if zf.FileInfo().IsDir() || strings.HasPrefix(path.Base(zf.Name), ".") || strings.Contains(zf.Name, "__MACOSX") {
 					continue
@@ -253,8 +257,8 @@ func Expandir(arch []Archivo, maxBytes int64) (ok []Archivo, descartados []strin
 					descartados = append(descartados, zf.Name+" (muy grande)")
 					continue
 				}
-				total += int64(zf.UncompressedSize64)
-				if total > 50*maxBytes { // defensa contra bombas ZIP
+				entradas++
+				if total+int64(zf.UncompressedSize64) > 8*maxBytes || entradas > maxEntradasZip {
 					descartados = append(descartados, f.Nombre+" (el ZIP descomprimido es demasiado grande)")
 					break
 				}
@@ -267,6 +271,7 @@ func Expandir(arch []Archivo, maxBytes int64) (ok []Archivo, descartados []strin
 				if err != nil || int64(len(b)) > maxBytes {
 					continue
 				}
+				total += int64(len(b)) // lo leído de verdad: el tamaño que declara la entrada puede mentir
 				sub := Archivo{Nombre: path.Base(zf.Name), Datos: b}
 				if soportado(sub) {
 					ok = append(ok, sub)
@@ -285,6 +290,9 @@ func Expandir(arch []Archivo, maxBytes int64) (ok []Archivo, descartados []strin
 	return ok, descartados
 }
 
+// maxEntradasZip: cuántos archivos se miran, como mucho, entre todos los ZIP de un pedido.
+const maxEntradasZip = 2000
+
 func esZip(f Archivo) bool {
 	return bytes.HasPrefix(f.Datos, []byte("PK\x03\x04")) || strings.HasSuffix(strings.ToLower(f.Nombre), ".zip")
 }
@@ -297,14 +305,24 @@ func soportado(f Archivo) bool {
 	return t == "image/jpeg" || t == "image/png" || t == "image/webp"
 }
 
+// mimeDe es el tipo del archivo según su contenido. El que declara quien lo sube (la parte del
+// multipart, el chat, el webhook) no se usa: el original se sirve después con este tipo y uno
+// elegido por el remitente (text/html, text/javascript) correría en el origen de la aplicación.
 func mimeDe(f Archivo) string {
-	if f.Mime != "" {
-		return f.Mime
-	}
-	if bytes.HasPrefix(f.Datos, []byte("%PDF")) {
+	return TipoSeguro(f.Datos)
+}
+
+// TipoSeguro devuelve el tipo con el que se puede servir un original: PDF o imagen, decidido por
+// el contenido. Cualquier otra cosa sale como application/octet-stream (el navegador la descarga).
+func TipoSeguro(datos []byte) string {
+	if bytes.HasPrefix(bytes.TrimLeft(datos[:min(len(datos), 1024)], "\x00\t\r\n "), []byte("%PDF")) {
 		return "application/pdf"
 	}
-	return http.DetectContentType(f.Datos[:min(len(f.Datos), 512)])
+	switch t := http.DetectContentType(datos[:min(len(datos), 512)]); t {
+	case "image/jpeg", "image/png", "image/webp":
+		return t
+	}
+	return "application/octet-stream"
 }
 
 // ResultadoLote es lo que devuelve CrearLote.
@@ -949,7 +967,7 @@ func (a *App) Corregir(ctx context.Context, id int64, campos map[string]string, 
 	// comprobantes (salvo a los que una persona les corrigió el rubro a ellos en particular).
 	for _, k := range cambios {
 		if k.Campo == "rubro" && d.CUITEmisor != "" {
-			n, err := a.Store.GuardarRubroCUIT(ctx, d.CUITEmisor, d.Rubro, usuario)
+			n, err := a.Store.GuardarRubroCUIT(ctx, d.CUITEmisor, d.Rubro, usuario, c.ClienteCUIT)
 			if err != nil {
 				return nil, fmt.Errorf("el comprobante se guardó, pero no se pudo recordar el rubro del emisor: %w", err)
 			}

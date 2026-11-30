@@ -93,7 +93,14 @@ func (s *Server) guardarPendiente(state string, p pendienteOIDC) bool {
 		}
 	}
 	if len(s.oidcPend) >= maxPendientes {
-		return false
+		// Lleno de inicios sin terminar: se va el más viejo, así nadie deja al resto sin poder entrar.
+		viejo, cuando := "", time.Time{}
+		for k, v := range s.oidcPend {
+			if viejo == "" || v.vence.Before(cuando) {
+				viejo, cuando = k, v.vence
+			}
+		}
+		delete(s.oidcPend, viejo)
 	}
 	s.oidcPend[auth.HashToken(state)] = p
 	return true

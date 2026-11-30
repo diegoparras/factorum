@@ -171,7 +171,7 @@ func TestMisRecibidos(t *testing.T) {
 	var ruta, clave string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ruta, clave = r.URL.RequestURI(), r.Header.Get("X-API-Key")
-		if strings.Contains(r.URL.Path, "20314159269") {
+		if strings.Contains(r.URL.Path, "20111111112") {
 			w.WriteHeader(http.StatusForbidden)
 			_, _ = w.Write([]byte(`{"ok":false,"error":"No autorizado para ese CUIT"}`))
 			return
@@ -195,7 +195,7 @@ func TestMisRecibidos(t *testing.T) {
 		len(r.Cobertura.Faltan) != 1 || r.Cobertura.UltimaSincronizacion.Hasta != "2026-10-20" {
 		t.Fatalf("respuesta: %+v", r)
 	}
-	_, err = c.MisRecibidos(context.Background(), "20314159269", "2026-10-01", "2026-10-31")
+	_, err = c.MisRecibidos(context.Background(), "20111111112", "2026-10-01", "2026-10-31")
 	if st, msg, ok := ErrHTTP(err); !ok || st != 403 || !strings.Contains(msg, "No autorizado") {
 		t.Fatalf("403: %v", err)
 	}

@@ -4,7 +4,7 @@ Cómo poner Factorum en un servidor: con Docker Compose, en EasyPanel (o Coolify
 
 ## Lo que hace falta
 
-- Un servidor con Docker (amd64 o arm64: la imagen se publica para las dos).
+- Un servidor Linux con Docker (amd64 o arm64: la imagen se publica para las dos). Cuánto equipo y qué distribución: [El servidor](#el-servidor).
 - PostgreSQL. El `docker-compose.yml` del repo trae el suyo (Postgres 17).
 - Dos secretos: la contraseña de la base y la **master key**, que cifra los archivos, las copias y la configuración secreta. Generalos así y guardá la master key **fuera del servidor**: sin ella no se abre nada.
 
@@ -16,6 +16,30 @@ openssl rand -hex 32   # FACTORUM_MASTER_KEY
 - Para usarlo desde afuera, un dominio con HTTPS delante (un proxy inverso: Factorum no termina TLS). La URL pública se carga después en Configuración, General. Con un solo proxy (el de EasyPanel, por ejemplo) no hay que configurar nada más; con más de uno en cadena, listalos en `FACTORUM_PROXIES` para que los límites de intentos vean la IP real.
 
 La imagen es `ghcr.io/diegoparras/factorum`, con los tags `:latest` y `:X.Y.Z` (la versión sale del [CHANGELOG](../CHANGELOG.md)). Trae poppler (PDF), Tesseract con español (OCR) y zbar (QR de respaldo), corre sin root (usuario `factorum`), guarda todo en el volumen `/data`, escucha en el puerto `8095` y tiene su propio chequeo de salud (`factorum salud`).
+
+### El servidor
+
+| Para qué | Núcleos | RAM | Disco |
+|---|---|---|---|
+| Probarlo | 2 | 4 GB | 20 GB libres, mejor SSD |
+| El uso diario de un estudio | 4 | 8 GB | Según el volumen de comprobantes (con R2, los archivos nuevos van al bucket) |
+
+No hace falta placa de video, salvo que quieras una IA local rápida (ver [La IA en Factorum](ia.md)); Ollama necesita su propia memoria, aparte de la de esta tabla.
+
+**Linux.** Recomendado: **Ubuntu Server 24.04 LTS** de 64 bits. También sirven Ubuntu 22.04 y 26.04, Debian 12 y 13 y cualquier otra distribución que [Docker soporte](https://docs.docker.com/engine/install/). EasyPanel pide Ubuntu, recién instalado y con 2 GB de RAM como mínimo.
+
+**La memoria la definen las fotos.** Factorum lee un documento por núcleo a la vez: con más núcleos los lotes salen más rápido, pero también se abren más fotos juntas. Medido con la 0.11.4, sin IA:
+
+| Qué | Núcleos | RAM de Factorum | Tiempo |
+|---|---|---|---|
+| En reposo (más unos 50 MB de Postgres) | 4 | 32 MB | |
+| 300 PDF de ARCA | 4 | 50 MB | 6 s |
+| 12 fotos de 12 megapíxeles | 2 | 1,4 GB | 70 s |
+| 12 fotos de 12 megapíxeles | 4 | 2,4 GB | 36 s |
+
+Los lotes se midieron por consola (`factorum procesar`), con las facturas de prueba y los tickets de prueba agrandados a 12 megapíxeles. Las cantidades de la primera tabla son una estimación, con margen para el sistema, Postgres y la pantalla.
+
+Con 1 GB para Factorum, 2 núcleos y esas mismas fotos, el proceso se queda sin memoria y se corta. Si el servidor es chico, `FACTORUM_WORKERS=1` lee de a un documento: con esas fotos baja a unos 0,9 GB (medido con `procesar -workers 1`) y tarda más.
 
 ## Instalación
 

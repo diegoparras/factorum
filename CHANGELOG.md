@@ -2,6 +2,16 @@
 
 Cada versión publicada tiene su sección. La imagen Docker toma la versión de la primera.
 
+## [0.11.5] - 2026-12-30
+
+### Seguridad
+
+Actualiza Go y dos bibliotecas con fallas que se publicaron en diciembre. Conviene actualizar. No cambia nada en la pantalla ni en la configuración.
+
+- **Subir archivos y correo entrante**: un pedido armado a propósito podía hacer que el servidor usara memoria de más (Go 1.26.12).
+- **Lockatus**: una respuesta o una clave maliciosa en el inicio de sesión único podía cortar Factorum o tenerlo ocupado (go-jose 4.1.6).
+- **Conexiones a otros servicios**: una dirección inválida muy larga podía usar procesador de más, y si salís a internet por un proxy HTTPS, en algunos casos ese proxy podía ver lo que se mandaba (Go 1.26.12 y golang.org/x/net 0.64.0).
+
 ## [0.11.4] - 2026-11-30
 
 ### Seguridad
